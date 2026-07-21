@@ -14,14 +14,23 @@ model_path = os.path.join(script_dir, 'model.p')
 model_dict = pickle.load(open(model_path, 'rb'))
 model = model_dict['model']
 
-capture_Img = cv2.VideoCapture(1)
+capture_Img = cv2.VideoCapture(0) #use primary camera
+capture_Img.set(cv2.CAP_PROP_BUFFERSIZE, 1)     # Limit internal buffer to 1 to drop old frames and reduce lag.
+capture_Img.set(cv2.CAP_PROP_FRAME_WIDTH, 640)  # Lower resolution to VGA (640x480) for faster processing.
+capture_Img.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
 mp_hands = mp.solutions.hands
 mp_drawing = mp.solutions.drawing_utils
 mp_drawing_styles = mp.solutions.drawing_styles
 
 # model
-hands = mp_hands.Hands(static_image_mode=True, min_detection_confidence=0.3)
-
+hands = mp_hands.Hands(
+    static_image_mode=False,      # Use tracking mode (not static) for much faster video processing.
+    max_num_hands=1,              # Limit to 1 hand to save CPU cycles.
+    model_complexity=0,           # Use the 'Lite' model for the lowest latency (~3ms/frame).
+    min_detection_confidence=0.6, # Slightly higher threshold to prevent false positives.
+    min_tracking_confidence=0.5   # Maintain tracking across frames to avoid re-detecting.
+)
 
 while True:
 
@@ -29,7 +38,14 @@ while True:
   x_ = []
   y_ = []
 
-  ret, frame = capture_Img.read()
+  # Rapidly grab 3 frames to flush the camera's hardware buffer.
+  # This discards stale frames so we don't process delayed data.
+  for _ in range(3):
+    capture_Img.grab()
+
+  # Retrieve and decode only the absolute freshest frame.
+  ret, frame = capture_Img.retrieve()
+
   if not ret:
     print("Failed to capture image", flush=True)
     continue
@@ -75,7 +91,8 @@ while True:
        print(f"{len(data_aux)} features", flush=True)
 
   cv2.imshow('frame', frame)
-  if cv2.waitKey(800) == ord('q'):  # wait 800ms between each frame
+  # TODO: Make this configurable for the user
+  if cv2.waitKey(1) == ord('q'):  # wait 1ms between each frame
       break
 
 capture_Img.release() # release memory

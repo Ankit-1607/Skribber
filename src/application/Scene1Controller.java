@@ -131,7 +131,7 @@ public class Scene1Controller {
     }
 
     try {
-      ProcessBuilder pb = new ProcessBuilder("C:\\Users\\21aks\\AppData\\Local\\Programs\\Python\\Python38\\python.exe", "./src/application/Find_Gesture/test_classifier.py");
+      ProcessBuilder pb = new ProcessBuilder("C:\\Program Files\\Python312\\python.exe", "./src/application/Find_Gesture/test_classifier.py");
       pb.redirectErrorStream(true);
       pythonProcess = pb.start();
 
