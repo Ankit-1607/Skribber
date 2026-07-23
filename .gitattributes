@@ -1,0 +1,13 @@
+* text=auto
+*.java text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.p binary
+*.pickle binary
+*.npz binary
+*.task binary
+*.jar binary

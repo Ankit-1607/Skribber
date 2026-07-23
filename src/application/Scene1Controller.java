@@ -170,19 +170,36 @@ public class Scene1Controller {
   }
 
   private void handleGesture(String gesture) {
-    if (gesture.equalsIgnoreCase("zoom in")) {
-      zoomIn();
-    } else if (gesture.equalsIgnoreCase("zoom out")) {
-      zoomOut();
-    } else if (gesture.equalsIgnoreCase("scroll up")) {
-      scrollUp();
-    } else if (gesture.equalsIgnoreCase("scroll down")) {
-      scrollDown();
-    } else if (gesture.equalsIgnoreCase("next note")) {
-      nextNote();
-    } else if (gesture.equalsIgnoreCase("prev note")) {
-      prevNote();
-    }
+
+    switch (gesture.trim().toLowerCase()) {
+
+        case "zoom in":
+            zoomIn();
+            break;
+
+        case "zoom out":
+            zoomOut();
+            break;
+
+        case "scroll up":
+            scrollUp();
+            break;
+
+        case "scroll down":
+            scrollDown();
+            break;
+
+        case "next note":
+            nextNote();
+            break;
+
+        case "prev note":
+            prevNote();
+            break;
+
+        default:
+            break;
+      }
   }
 
   private void zoomIn() {
