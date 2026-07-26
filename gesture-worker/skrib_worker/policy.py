@@ -105,11 +105,18 @@ class GesturePolicy:
     def resume(self) -> None:
         self.paused = False
         self._armed = True
+        self._suppress.clear()
+        self._neutral_since = None
 
     def reset(self) -> list[GestureEvent]:
+        """Return to a clean state (configure, shutdown). Clears ALL temporal memory so that,
+        e.g., return-stroke suppression from before a settings change cannot leak past it."""
         events = self._end_continuous()
         self._reset_discrete()
         self._armed = True
+        self._suppress.clear()
+        self._neutral_since = None
+        self._last_hand_t = None
         return events
 
     def _end_continuous(self) -> list[GestureEvent]:

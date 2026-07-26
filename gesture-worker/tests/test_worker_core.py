@@ -422,3 +422,56 @@ class TestLatestFrameQueue:
         q = LatestFrameQueue()
         threading.Timer(0.05, lambda: q.put("x")).start()
         assert q.get(2.0) == "x"
+
+
+def test_policy_reset_clears_return_suppression():
+    """Regression: reset() used to keep _suppress, blocking the opposite swipe after configure."""
+    cfg = PolicyConfig()
+    p = GesturePolicy(cfg)
+    assert p.update(0, True, [Candidate("swipe_left", DISCRETE, 0.95)])[0].gesture == "swipe_left"
+    p.reset()
+    ev = p.update(50, True, [Candidate("swipe_right", DISCRETE, 0.95)])
+    assert [e.gesture for e in ev] == ["swipe_right"]
+
+
+def test_policy_reused_across_scenarios_matches_fresh():
+    cfg = WorkerConfig()
+    rec = KinematicRecognizer(cfg.kinematic)
+    pol = GesturePolicy(cfg.policy)
+    got = []
+    for name in ("swipe_left", "swipe_right", "swipe_left"):
+        pol.reset()
+        rec.reset()
+        for t, lm, _ in run_scenario(BUILTIN[name], seed=3):
+            hand = Hand(lm, "right", 0.9) if lm is not None else None
+            got += [e.gesture for e in pol.update(t, hand is not None, rec.update(Observation(t, hand)), rec.last_speed) if e.phase == "trigger"]
+    assert got == ["swipe_left", "swipe_right", "swipe_left"]
+
+
+def test_teleport_is_not_a_swipe():
+    """A one-frame jump (tracking re-acquisition / hand switch) must not register as a stroke."""
+    segs = [
+        {"type": "hold", "ms": 500, "pose": "open_palm", "at": [0.8, 0.5]},
+        {"type": "hold", "ms": 500, "pose": "open_palm", "at": [0.2, 0.5]},
+    ]
+    assert run(segs) == []
+
+
+def test_slow_small_hand_pan_is_not_a_swipe():
+    segs = [
+        {"type": "hold", "ms": 400, "pose": "open_palm", "at": [0.75, 0.5], "scale": 0.08},
+        {"type": "move", "ms": 1200, "pose": "open_palm", "to": [0.25, 0.5], "scale": 0.08},
+        {"type": "hold", "ms": 300, "pose": "open_palm", "scale": 0.08},
+    ]
+    assert run(segs) == []
+
+
+def test_swipe_survives_single_frame_dropout():
+    segs = [
+        {"type": "hold", "ms": 400, "pose": "open_palm", "at": [0.75, 0.5]},
+        {"type": "move", "ms": 130, "pose": "open_palm", "to": [0.5, 0.5]},
+        {"type": "absent", "ms": 34},
+        {"type": "move", "ms": 130, "pose": "open_palm", "to": [0.25, 0.5]},
+        {"type": "hold", "ms": 400, "pose": "open_palm"},
+    ]
+    assert [e.gesture for _, e in run(segs) if e.phase == "trigger"] == ["swipe_left"]

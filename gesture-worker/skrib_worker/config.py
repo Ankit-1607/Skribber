@@ -47,13 +47,24 @@ class TrackerConfig:
 
 @dataclass
 class KinematicConfig:
-    history_ms: int = 600
+    history_ms: int = 900
     # swipe (one-shot)
     swipe_min_distance: float = 1.6  # in hand-scale units (wrist -> middle MCP)
-    swipe_max_duration_ms: int = 450
-    swipe_min_speed: float = 4.0  # hand-units / second (peak)
+    swipe_max_duration_ms: int = 600  # complete stroke, onset -> end
+    swipe_min_speed: float = 4.5  # hand-units / second (peak)
+    swipe_onset_speed: float = 2.5  # speed that starts a stroke
+    swipe_end_ratio: float = 0.3  # stroke ends when speed < ratio * peak
+    # frame-to-frame palm speed above this is physically implausible for a hand and means a
+    # tracking discontinuity (re-acquisition, switch to another hand): motion history is reset
+    max_plausible_speed: float = 45.0
+    max_gap_ms: int = 120  # tracking dropouts up to this long do not break a stroke
     swipe_dominance: float = 2.0  # |dx| / |dy|
     swipe_open_palm_ratio: float = 0.7  # fraction of window samples with open palm
+    # onset check: a swipe starts from relative rest. Net palm speed over the swipe_pre_ms
+    # before the stroke must be < swipe_onset_ratio * peak stroke speed. Rejects slow pans that
+    # are already moving when the stroke window begins (measured: main false-trigger source).
+    swipe_pre_ms: int = 150
+    swipe_onset_ratio: float = 0.4
     # scroll (continuous joystick)
     scroll_dead_zone: float = 0.25  # hand units around the anchor
     scroll_full_scale: float = 1.25  # offset (beyond dead zone) mapping to |value| == 1
@@ -196,6 +207,14 @@ def validate(cfg: WorkerConfig) -> list[str]:
     _check_range(p, "kinematic.swipe_max_duration_ms", k.swipe_max_duration_ms, 50, k.history_ms)
     _check_range(p, "kinematic.swipe_dominance", k.swipe_dominance, 1.0, 10.0)
     _check_range(p, "kinematic.swipe_open_palm_ratio", k.swipe_open_palm_ratio, 0.0, 1.0)
+    _check_range(p, "kinematic.swipe_pre_ms", k.swipe_pre_ms, 0, 1000)
+    _check_range(p, "kinematic.swipe_onset_speed", k.swipe_onset_speed, 0.5, 20.0)
+    _check_range(p, "kinematic.swipe_end_ratio", k.swipe_end_ratio, 0.05, 0.9)
+    _check_range(p, "kinematic.max_gap_ms", k.max_gap_ms, 0, 1000)
+    _check_range(p, "kinematic.max_plausible_speed", k.max_plausible_speed, 10.0, 500.0)
+    _check_range(p, "kinematic.swipe_onset_ratio", k.swipe_onset_ratio, 0.05, 1.0)
+    if k.swipe_pre_ms and k.history_ms < k.swipe_max_duration_ms + k.swipe_pre_ms:
+        p.append("'kinematic.history_ms' must be >= swipe_max_duration_ms + swipe_pre_ms")
     _check_range(p, "kinematic.scroll_dead_zone", k.scroll_dead_zone, 0.0, 2.0)
     _check_range(p, "kinematic.scroll_full_scale", k.scroll_full_scale, 0.1, 5.0)
     _check_range(p, "kinematic.scroll_smoothing", k.scroll_smoothing, 0.01, 1.0)

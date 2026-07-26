@@ -1,0 +1,163 @@
+{
+  "clips": 1680,
+  "synthetic": true,
+  "sessions": 8,
+  "participants": 8,
+  "per_class": {
+    "idle": 720,
+    "scroll_down": 240,
+    "scroll_up": 240,
+    "swipe_left": 240,
+    "swipe_right": 240
+  },
+  "per_session": {
+    "syn-s00": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s01": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s02": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s03": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s04": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s05": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s06": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-s07": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    }
+  },
+  "per_participant": {
+    "syn-p00": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p01": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p02": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p03": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p04": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p05": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p06": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    },
+    "syn-p07": {
+      "idle": 90,
+      "scroll_down": 30,
+      "scroll_up": 30,
+      "swipe_left": 30,
+      "swipe_right": 30
+    }
+  },
+  "duration_s": {
+    "idle": {
+      "mean": 1.908,
+      "min": 1.095,
+      "max": 3.279
+    },
+    "scroll_down": {
+      "mean": 1.876,
+      "min": 1.329,
+      "max": 2.377
+    },
+    "scroll_up": {
+      "mean": 1.892,
+      "min": 1.403,
+      "max": 2.354
+    },
+    "swipe_left": {
+      "mean": 1.47,
+      "min": 1.032,
+      "max": 1.915
+    },
+    "swipe_right": {
+      "mean": 1.472,
+      "min": 0.959,
+      "max": 2.016
+    }
+  },
+  "tracking_ratio": {
+    "idle": 0.9074,
+    "scroll_down": 0.9653,
+    "scroll_up": 0.9666,
+    "swipe_left": 0.9668,
+    "swipe_right": 0.9652
+  }
+}
