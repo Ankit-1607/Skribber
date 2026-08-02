@@ -11,3 +11,5 @@
 *.npz binary
 *.task binary
 *.jar binary
+mvnw text eol=lf
+*.sh text eol=lf

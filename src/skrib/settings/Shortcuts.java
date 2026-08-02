@@ -40,7 +40,7 @@ public final class Shortcuts {
     put(d, l, ZOOM_IN, "Shortcut+Equals", "Zoom in");
     put(d, l, ZOOM_OUT, "Shortcut+Minus", "Zoom out");
     put(d, l, ZOOM_RESET, "Shortcut+Digit0", "Reset zoom");
-    put(d, l, TOGGLE_NOTES_LIST, "Shortcut+B", "Show/hide notes list");
+    put(d, l, TOGGLE_NOTES_LIST, "Shortcut+Shift+L", "Show/hide notes list");
     put(d, l, TOGGLE_GESTURES, "Shortcut+Shift+G", "Turn hand gestures on/off (camera)");
     put(d, l, PAUSE_GESTURES, "F8", "Pause/resume gesture control");
     put(d, l, SETTINGS, "Shortcut+Comma", "Settings");

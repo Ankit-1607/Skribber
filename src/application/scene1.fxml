@@ -3,69 +3,133 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.CheckMenuItem?>
 <?import javafx.scene.control.Label?>
+<?import javafx.scene.control.ListView?>
 <?import javafx.scene.control.Menu?>
 <?import javafx.scene.control.MenuBar?>
 <?import javafx.scene.control.MenuItem?>
-<?import javafx.scene.control.ScrollPane?>
+<?import javafx.scene.control.RadioMenuItem?>
 <?import javafx.scene.control.SeparatorMenuItem?>
 <?import javafx.scene.control.SplitPane?>
+<?import javafx.scene.control.TextField?>
+<?import javafx.scene.control.ToggleGroup?>
 <?import javafx.scene.control.TreeView?>
 <?import javafx.scene.layout.BorderPane?>
 <?import javafx.scene.layout.HBox?>
+<?import javafx.scene.layout.Region?>
+<?import javafx.scene.layout.StackPane?>
+<?import javafx.scene.layout.VBox?>
 <?import javafx.scene.web.HTMLEditor?>
 
-<BorderPane fx:id="borderPane" maxHeight="-Infinity" maxWidth="-Infinity" minHeight="-Infinity" minWidth="-Infinity" prefHeight="500.0" prefWidth="700.0" xmlns="http://javafx.com/javafx/23.0.1" xmlns:fx="http://javafx.com/fxml/1" fx:controller="application.Scene1Controller">
+<BorderPane fx:id="borderPane" prefHeight="680.0" prefWidth="1000.0" xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1" fx:controller="application.Scene1Controller">
    <top>
-      <MenuBar stylesheets="@../styles/lightmode.css" BorderPane.alignment="CENTER">
+      <MenuBar fx:id="menuBar" BorderPane.alignment="CENTER">
         <menus>
-          <Menu mnemonicParsing="false" styleClass="menu" text="File">
+          <Menu text="_File">
             <items>
-              <MenuItem mnemonicParsing="false" onAction="#createNewFile" text="Blank Skribpad" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <MenuItem mnemonicParsing="false" onAction="#saveFileContent" text="Save Skrib" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <CheckMenuItem fx:id="autosaveMenuItem" mnemonicParsing="false" text="Autosave Skrib" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <MenuItem mnemonicParsing="false" onAction="#closeCurrentFile" text="Close current Skrib" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <MenuItem mnemonicParsing="false" onAction="#deleteSelectedFile" text="Delete Skrib" />
+              <MenuItem fx:id="newNoteItem" onAction="#createNewFile" text="New Skrib…" />
+              <MenuItem fx:id="saveItem" onAction="#saveFileContent" text="Save Skrib" />
+              <CheckMenuItem fx:id="autosaveMenuItem" text="Autosave Skrib" />
+              <MenuItem fx:id="closeItem" onAction="#closeCurrentFile" text="Close current Skrib" />
+              <MenuItem onAction="#deleteSelectedFile" text="Delete Skrib…" />
+              <SeparatorMenuItem />
+              <Menu fx:id="recentMenu" text="Recent Skribs" />
+              <SeparatorMenuItem />
+              <MenuItem onAction="#handleImport" text="Import (Markdown / text / HTML)…" />
+              <MenuItem onAction="#handleExportNote" text="Export current Skrib…" />
+              <MenuItem onAction="#handleExportVault" text="Export vault as Markdown…" />
+              <SeparatorMenuItem />
+              <MenuItem onAction="#handleRestoreBackup" text="Restore current Skrib from backup…" />
+              <SeparatorMenuItem />
+              <MenuItem onAction="#handleExit" text="Exit" />
             </items>
           </Menu>
-            <Menu mnemonicParsing="false" text="Vault">
-              <items>
-                <MenuItem mnemonicParsing="false" onAction="#createNewDirectory" text="New Vault" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <MenuItem mnemonicParsing="false" onAction="#handleSelectDirectory" text="Open Vault" />
-                  <SeparatorMenuItem mnemonicParsing="false" />
-                  <MenuItem mnemonicParsing="false" onAction="#deleteSelectedDirectory" text="Delete Vault" />
-              </items>
-            </Menu>
-            <Menu mnemonicParsing="false" text="Hands Free">
-               <items>
-                  <CheckMenuItem fx:id="detectHandGestures" mnemonicParsing="false" text="Detect Hand Gestures" />
-               </items>
-            </Menu>
+          <Menu text="_Vault">
+            <items>
+              <MenuItem onAction="#createNewDirectory" text="New Vault (folder)…" />
+              <MenuItem onAction="#handleSelectDirectory" text="Open Vault…" />
+              <MenuItem onAction="#deleteSelectedDirectory" text="Delete Vault (folder)…" />
+              <SeparatorMenuItem />
+              <MenuItem onAction="#handleRefresh" text="Refresh" />
+            </items>
+          </Menu>
+          <Menu text="V_iew">
+            <items>
+              <MenuItem fx:id="toggleListItem" onAction="#handleToggleNotesList" text="Show/hide notes list" />
+              <MenuItem fx:id="searchItem" onAction="#handleFocusSearch" text="Search notes" />
+              <SeparatorMenuItem />
+              <MenuItem fx:id="zoomInItem" onAction="#handleZoomIn" text="Zoom in" />
+              <MenuItem fx:id="zoomOutItem" onAction="#handleZoomOut" text="Zoom out" />
+              <MenuItem fx:id="zoomResetItem" onAction="#handleZoomReset" text="Reset zoom" />
+              <SeparatorMenuItem />
+              <Menu text="Sort notes">
+                <items>
+                  <RadioMenuItem fx:id="sortNameItem" onAction="#handleSort" text="Name (A–Z)">
+                     <toggleGroup><ToggleGroup fx:id="sortGroup" /></toggleGroup>
+                  </RadioMenuItem>
+                  <RadioMenuItem fx:id="sortNameDescItem" onAction="#handleSort" text="Name (Z–A)" toggleGroup="$sortGroup" />
+                  <RadioMenuItem fx:id="sortModifiedItem" onAction="#handleSort" text="Recently modified" toggleGroup="$sortGroup" />
+                </items>
+              </Menu>
+              <MenuItem onAction="#handleTogglePin" text="Pin / unpin selected Skrib" />
+              <SeparatorMenuItem />
+              <CheckMenuItem fx:id="reducedMotionItem" text="Reduced motion" />
+            </items>
+          </Menu>
+          <Menu text="_Hands Free">
+            <items>
+              <CheckMenuItem fx:id="detectHandGestures" text="Detect Hand Gestures" />
+              <CheckMenuItem fx:id="pauseGesturesItem" text="Pause gesture control" />
+              <Menu fx:id="profileMenu" text="Gesture profile" />
+              <SeparatorMenuItem />
+              <MenuItem onAction="#handleCalibration" text="Set up &amp; practice gestures…" />
+              <MenuItem fx:id="settingsItem" onAction="#handleSettings" text="Settings…" />
+              <MenuItem fx:id="diagnosticsItem" onAction="#handleDiagnostics" text="Diagnostics…" />
+            </items>
+          </Menu>
+          <Menu text="_Help">
+            <items>
+              <MenuItem fx:id="helpItem" onAction="#handleShortcutsHelp" text="Keyboard shortcuts" />
+              <MenuItem onAction="#handlePrivacy" text="Privacy" />
+              <MenuItem onAction="#handleAbout" text="About Skrib" />
+            </items>
+          </Menu>
         </menus>
       </MenuBar>
    </top>
    <center>
-      <SplitPane fx:id="splitPane" dividerPositions="0.49999999999999994" orientation="HORIZONTAL" BorderPane.alignment="CENTER">
+      <SplitPane fx:id="splitPane" dividerPositions="0.28" BorderPane.alignment="CENTER">
          <items>
-            <ScrollPane fx:id="treeScrollPane" fitToHeight="true" fitToWidth="true">
-               <content>
-                  <TreeView fx:id="treeView" prefHeight="442.0" prefWidth="179.0" />
-               </content>
-            </ScrollPane>
-            <HTMLEditor fx:id="htmlEditor" htmlText="&lt;html&gt;&lt;head&gt;&lt;/head&gt;&lt;body contenteditable=&quot;true&quot;&gt;&lt;/body&gt;&lt;/html&gt;" onKeyReleased="#handleClickEventInWebView" onMouseClicked="#handleClickEventInWebView" styleClass="HTMLEditor" stylesheets="@../styles/lightmode.css" />
+            <VBox fx:id="treePane" spacing="4.0" styleClass="notes-pane">
+               <children>
+                  <TextField fx:id="searchField" accessibleText="Search notes" promptText="Search notes (Ctrl+F)" />
+                  <StackPane VBox.vgrow="ALWAYS">
+                     <children>
+                        <TreeView fx:id="treeView" accessibleText="Notes" showRoot="true" />
+                        <ListView fx:id="searchResults" accessibleText="Search results" visible="false" />
+                        <Label fx:id="emptyVaultLabel" styleClass="hint" text="No vault open. Use Vault › Open Vault… to choose a folder for your notes." wrapText="true" />
+                     </children>
+                  </StackPane>
+               </children>
+            </VBox>
+            <StackPane fx:id="editorPane">
+               <children>
+                  <HTMLEditor fx:id="htmlEditor" htmlText="&lt;html&gt;&lt;head&gt;&lt;/head&gt;&lt;body contenteditable=&quot;true&quot;&gt;&lt;/body&gt;&lt;/html&gt;" onKeyReleased="#handleClickEventInWebView" onMouseClicked="#handleClickEventInWebView" styleClass="HTMLEditor" />
+                  <Label fx:id="noNoteLabel" styleClass="hint" text="Select a Skrib in the list, or create one with File › New Skrib (Ctrl+N)." wrapText="true" />
+               </children>
+            </StackPane>
          </items>
       </SplitPane>
    </center>
    <bottom>
-      <HBox alignment="CENTER_LEFT" prefHeight="22.0" prefWidth="236.0" spacing="50.0" styleClass="bottom-bar" stylesheets="@../styles/lightmode.css" BorderPane.alignment="CENTER">
+      <HBox alignment="CENTER_LEFT" spacing="16.0" styleClass="bottom-bar">
          <children>
-            <Button fx:id="toggleTreeViewButton" mnemonicParsing="false" onMouseClicked="#handleToggleButtonClick" prefWidth="140.0" styleClass="toggle-button" stylesheets="@../styles/lightmode.css" text="Hide Notes List" />
-            <Label fx:id="wordCountLabel" alignment="CENTER" contentDisplay="CENTER" prefHeight="19.0" prefWidth="234.0" styleClass="word-count" stylesheets="@../styles/lightmode.css" HBox.hgrow="ALWAYS" />
-            <Label fx:id="predictionLabel" prefHeight="42.0" prefWidth="234.0" />
+            <Button fx:id="toggleTreeViewButton" onAction="#handleToggleButtonClick" styleClass="toggle-button" text="Hide Notes List" />
+            <Label fx:id="wordCountLabel" styleClass="word-count" text="0 Words" />
+            <Label fx:id="saveStatusLabel" styleClass="save-status" />
+            <Region HBox.hgrow="ALWAYS" />
+            <Label fx:id="predictionLabel" styleClass="gesture-feedback" />
+            <Label fx:id="gestureStatusLabel" styleClass="gesture-status" />
+            <Label fx:id="cameraLabel" styleClass="camera-off" text="Camera off" />
          </children>
       </HBox>
    </bottom>
