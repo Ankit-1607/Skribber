@@ -1,0 +1,42 @@
+package skrib.gesture;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Catalogue of gestures the worker can publish, with their kind and a user-facing label. */
+public final class Gestures {
+  public static final String SWIPE_LEFT = "swipe_left";
+  public static final String SWIPE_RIGHT = "swipe_right";
+  public static final String SCROLL = "scroll";
+  public static final String NEXT_NOTE = "next_note";
+  public static final String PREV_NOTE = "prev_note";
+  public static final String ZOOM_IN = "zoom_in";
+  public static final String ZOOM_OUT = "zoom_out";
+
+  public record Info(String id, String label, GestureAction.Kind kind, String howTo) {}
+
+  private static final Map<String, Info> ALL = new LinkedHashMap<>();
+
+  static {
+    add(SWIPE_LEFT, "Swipe left", GestureAction.Kind.DISCRETE, "Open palm, quick horizontal stroke to the left");
+    add(SWIPE_RIGHT, "Swipe right", GestureAction.Kind.DISCRETE, "Open palm, quick horizontal stroke to the right");
+    add(SCROLL, "Two-finger scroll", GestureAction.Kind.CONTINUOUS,
+        "Hold index + middle finger up, then move the hand up/down from where you started");
+    add(NEXT_NOTE, "Legacy pose: next note", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
+    add(PREV_NOTE, "Legacy pose: previous note", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
+    add(ZOOM_IN, "Legacy pose: zoom in", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
+    add(ZOOM_OUT, "Legacy pose: zoom out", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
+  }
+
+  private Gestures() {}
+
+  private static void add(String id, String label, GestureAction.Kind kind, String how) {
+    ALL.put(id, new Info(id, label, kind, how));
+  }
+
+  public static Map<String, Info> all() { return ALL; }
+
+  public static Info info(String id) { return ALL.get(id); }
+
+  public static boolean isKnown(String id) { return ALL.containsKey(id); }
+}

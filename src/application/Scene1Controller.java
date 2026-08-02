@@ -94,7 +94,7 @@ public class Scene1Controller {
     htmlEditor.setVisible(false); // hide the HTMLEditor initially
 
     // add a listener to the TreeView to handle file selection
-    treeView.getSelectionModel().selectedItemProperty().addListener((_, _, newValue) -> { // observable - 1st param, oldValue - 2nd param
+    treeView.getSelectionModel().selectedItemProperty().addListener((obs, oldValue, newValue) -> { // observable - 1st param, oldValue - 2nd param
         if (newValue != null) {
             TreeItem<String> selectedItem = newValue;
             File selectedFile = new File(storageDirectory, getFilePath(selectedItem));
@@ -105,7 +105,7 @@ public class Scene1Controller {
     });
 
     // add a listener to the CheckMenuItem to enable or disable autosave feature
-    autosaveMenuItem.selectedProperty().addListener((_, _, newValue) -> {
+    autosaveMenuItem.selectedProperty().addListener((obs, oldValue, newValue) -> {
         if (newValue) {
             enableAutosave();
         } else {
@@ -114,7 +114,7 @@ public class Scene1Controller {
     });
   
     // add a listener to the CheckMenuItem to start/stop hand detection process
-    detectHandGestures.selectedProperty().addListener((_, _, newValue) -> {
+    detectHandGestures.selectedProperty().addListener((obs, oldValue, newValue) -> {
       if(newValue) {
         startPythonProcess();
       } else {
@@ -448,7 +448,7 @@ public class Scene1Controller {
 
   // Handles toggle button to show/hide the TreeView.
   public void handleToggleButtonClick() {
-    toggleTreeViewButton.setOnAction(_ -> {
+    toggleTreeViewButton.setOnAction(event -> {
       if (splitPane.getItems().contains(treeScrollPane)) {
         // Store the current divider positions before hiding the TreeView
         dividerPositions = splitPane.getDividerPositions();
@@ -767,7 +767,7 @@ public class Scene1Controller {
 
   // turn on autosave feature
   private void enableAutosave() {
-    htmlEditor.setOnKeyReleased(_ -> {
+    htmlEditor.setOnKeyReleased(event -> {
       if (currentFile != null) {
         try {
           String content = htmlEditor.getHtmlText();
