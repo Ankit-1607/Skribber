@@ -16,7 +16,7 @@ import java.util.Optional;
  * <p>Resolution order:
  * <ol>
  *   <li>{@code SKRIB_WORKER_EXE} environment variable / {@code -Dskrib.worker.exe} (explicit).</li>
- *   <li>Packaged: {@code <install>/app/skrib-worker/skrib-worker(.exe)} next to the app jar
+ *   <li>Packaged: {@code <install>/skrib-worker/skrib-worker(.exe)} (or {@code <install>/app/skrib-worker/})
  *       (frozen with PyInstaller; contains its own Python runtime and the hand model).</li>
  *   <li>Development: {@code python -m skrib_worker} in the {@code gesture-worker} folder,
  *       using (a) the interpreter from settings, (b) {@code SKRIB_PYTHON}, (c) the project venv
@@ -37,12 +37,9 @@ public final class WorkerLaunch {
       Path exe = Paths.get(explicit);
       return Optional.of(new Spec(List.of(exe.toString()), exe.getParent(), "explicit worker " + exe));
     }
-    Path appDir = appDirectory();
-    if (appDir != null) {
-      Path exe = appDir.resolve("skrib-worker").resolve(EXE_NAME);
-      if (Files.isRegularFile(exe)) {
-        return Optional.of(new Spec(List.of(exe.toString()), exe.getParent(), "packaged worker"));
-      }
+    Path packaged = findPackagedWorker(appDirectory());
+    if (packaged != null) {
+      return Optional.of(new Spec(List.of(packaged.toString()), packaged.getParent(), "packaged worker " + packaged));
     }
     Path workerDir = findWorkerSourceDir();
     if (workerDir == null) return Optional.empty();
@@ -52,6 +49,21 @@ public final class WorkerLaunch {
     cmd.add("-m");
     cmd.add("skrib_worker");
     return Optional.of(new Spec(cmd, workerDir, "development worker (" + String.join(" ", python) + ")"));
+  }
+
+  /**
+   * Packaged worker next to the jar: {@code <app>/skrib-worker/} or, as jpackage
+   * {@code --app-content} lays it out on Windows, {@code <app>/../skrib-worker/}.
+   */
+  static Path findPackagedWorker(Path appDir) {
+    if (appDir == null) return null;
+    List<Path> candidates = new ArrayList<>();
+    candidates.add(appDir.resolve("skrib-worker").resolve(EXE_NAME));
+    if (appDir.getParent() != null) candidates.add(appDir.getParent().resolve("skrib-worker").resolve(EXE_NAME));
+    for (Path exe : candidates) {
+      if (Files.isRegularFile(exe)) return exe;
+    }
+    return null;
   }
 
   /** Directory containing the running application jar (jpackage: {@code <install>/app}). */

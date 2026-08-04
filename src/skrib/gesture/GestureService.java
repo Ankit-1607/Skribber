@@ -44,7 +44,11 @@ public final class GestureService implements AutoCloseable {
   private final AtomicReference<Status> status = new AtomicReference<>(
       new Status(WorkerManager.State.STOPPED, "off", "off", false, false, null, null));
   private volatile Settings settings;
-  private volatile String simulateScenario = System.getProperty("skrib.simulate");
+  private volatile String simulateScenario = firstNonBlank(System.getProperty("skrib.simulate"), System.getenv("SKRIB_SIMULATE"));
+
+  private static String firstNonBlank(String a, String b) {
+    return (a != null && !a.isBlank()) ? a : (b != null && !b.isBlank() ? b : null);
+  }
 
   public GestureService(AppPaths paths, Settings settings, ActionHandler handler, Executor ui) {
     this.paths = paths;

@@ -275,8 +275,8 @@ public class Scene1Controller implements ActionHandler {
     Platform.runLater(() -> setZoom(settings().zoom));
     updateTitle();
     onGestureStatus(gestures.status());
-    // development / demo aid: -Dskrib.autostartGestures=true (combine with -Dskrib.simulate=demo)
-    if (Boolean.getBoolean("skrib.autostartGestures")) Platform.runLater(() -> detectHandGestures.setSelected(true));
+    // development / demo aid: -Dskrib.autostartGestures=true or SKRIB_AUTOSTART_GESTURES=true (combine with skrib.simulate / SKRIB_SIMULATE=demo)
+    if (Boolean.getBoolean("skrib.autostartGestures") || "true".equalsIgnoreCase(System.getenv("SKRIB_AUTOSTART_GESTURES"))) Platform.runLater(() -> detectHandGestures.setSelected(true));
   }
 
   // ------------------------------------------------------------------ dirty tracking & saving

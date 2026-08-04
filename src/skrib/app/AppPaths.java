@@ -12,7 +12,7 @@ import java.nio.file.Paths;
  * <pre>
  *   Windows : %APPDATA%\Skrib\           (settings.json, logs\, backups\, worker\)
  *   other   : ~/.skrib/
- *   override: -Dskrib.home=DIR  (used by tests and portable installs)
+ *   override: -Dskrib.home=DIR or SKRIB_HOME env var (tests, portable installs)
  * </pre>
  */
 public final class AppPaths {
@@ -24,6 +24,7 @@ public final class AppPaths {
 
   public static AppPaths fromEnvironment() {
     String override = System.getProperty("skrib.home");
+    if (override == null || override.isBlank()) override = System.getenv("SKRIB_HOME");
     if (override != null && !override.isBlank()) {
       return new AppPaths(Paths.get(override));
     }
