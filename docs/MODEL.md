@@ -180,19 +180,25 @@ uses simulated time only; camera, MediaPipe and IPC latency are not included. Fu
 
 | recognizer | session set | expected | hits | missed | repeated | false | false/min | swipe latency p50 / p95 ms |
 |---|---|---|---|---|---|---|---|---|
-| kinematic | built-in scenarios ×3 seeds | 30 | 30 | 0 | 0 | 0 | 0.00 | – |
-| kinematic | synthetic mixed (6.1 min) | 32 | 32 | 0 | 0 | 3 | 0.49 | −99 / −25 |
-| kinematic | synthetic idle + confusers (1.9 min) | 0 | – | – | – | 10 | **5.21** | – |
-| temporal (rf_engineered) | built-in | 30 | 30 | 0 | 0 | 0 | 0.00 | – |
-| temporal (rf_engineered) | synthetic mixed | 32 | 31 | 1 | 0 | 3 | 0.49 | −105 / 77 |
-| temporal (rf_engineered) | synthetic idle + confusers | 0 | – | – | – | 1 | 0.52 | – |
+| kinematic (tuned) | built-in scenarios (24 sessions) | 30 | 30 | 0 | 0 | 0 | 0.00 | – |
+| kinematic (tuned) | synthetic mixed (12.1 min) | 71 | 69 | 2 | 0 | 3 | 0.25 | +34 / +57.5 |
+| kinematic (tuned) | synthetic idle + confusers (3.8 min) | 0 | – | – | – | 0 | **0.00** | – |
+| temporal (synthetic bundle) | built-in | 30 | 30 | 0 | 0 | 0 | 0.00 | – |
+| temporal (synthetic bundle) | synthetic mixed | 71 | 70 | 1 | 0 | 7 | 0.58 | −101 / +90.5 |
+| temporal (synthetic bundle) | synthetic idle + confusers | 0 | – | – | – | 4 | 1.05 | – |
 
-**Finding:** all of the kinematic recognizer's idle false activations come from *slow
-open-palm horizontal moves* (1.1–1.8 s strokes): 16 of 48 such clips triggered a swipe. Fist
-swipes, vertical swipes, wander and hand entry triggered 0 of 48 each. Stroke distance is measured
-in hand units, so a slow pan with a distant (small) hand travels far enough in the 450 ms window,
-and its peak eased speed clears `swipe_min_speed = 4.0`. A learned model rejects most of these.
-Tighten the kinematic thresholds against real recordings.
+Swipe latency is measured from the end of the stroke. The tuned kinematic recognizer fires once
+the stroke has ended, about 34 ms later.
+
+**Finding and fix:** before tuning, the kinematic recognizer produced 5.21 false activations/min on
+the idle set. All of them came from *slow open-palm horizontal moves* (1.1–1.8 s pans; 16 of 48
+such clips triggered). Fist swipes, vertical swipes, wander and hand entry triggered 0 of 48 each.
+The tuned recognizer segments explicit strokes. A stroke has to start from rest, reach
+`swipe_min_speed = 4.5` hand sizes/s, end within `swipe_max_duration_ms = 600`, and stay dominantly
+horizontal with an open palm. A teleport guard rejects tracking jumps, and gaps of up to 120 ms
+are tolerated. This brought idle false activations to 0.00/min with 2 misses out of 71 in the mixed
+set. The tuning history is in [BASELINE.md](BASELINE.md). These thresholds must be re-validated on
+real recordings.
 
 ### 8.2 Legacy static RandomForest (real data, optimistic split)
 
