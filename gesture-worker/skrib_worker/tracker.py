@@ -28,20 +28,45 @@ def default_model_path() -> str:
     return os.path.join(base, "models", MODEL_FILENAME)
 
 
+_INVERT = {"left": "right", "right": "left"}
+
+
+def to_user_view(raw: np.ndarray, raw_label: str, source_mirrored: bool) -> tuple[np.ndarray, str]:
+    """Convert one MediaPipe Tasks result into Skrib's canonical hand representation.
+
+    Facts (MediaPipe Tasks ``HandLandmarkerResult`` docs, verified against the installed 1.5 API):
+    handedness labels refer to the *subject's physical* hands for an ordinary, non-mirrored camera
+    image; feeding a horizontally mirrored image inverts the labels.
+
+    Canonical output, independent of any preview setting:
+      * ``label`` - the user's physical hand (``left`` / ``right``);
+      * coordinates in *user view* (like looking into a mirror): +x is the user's own right, so
+        "swipe left" always means a movement towards the user's left.
+
+    ``source_mirrored`` is True only when the camera/driver itself delivers mirrored frames.
+    """
+    label = (raw_label or "unknown").lower()
+    lm = np.array(raw, dtype=np.float32, copy=True)
+    if source_mirrored:
+        label = _INVERT.get(label, label)  # mirrored input inverted MediaPipe's labels; image already user view
+    else:
+        lm[:, 0] = 1.0 - lm[:, 0]  # raw camera view -> user view
+    return lm, label
+
+
 def select_hand(hands: list[Hand], preferred: str, previous_center: Optional[np.ndarray], min_score: float) -> Optional[Hand]:
     """Deterministically choose the controlling hand.
 
-    Order: (1) drop hands below min_score; (2) keep the preferred handedness if any match;
-    (3) prefer the hand closest to the previously tracked hand (continuity); (4) otherwise the
-    largest (closest to camera); ties broken by leftmost x for full determinism.
+    Order: (1) drop hands below min_score; (2) if a controlling hand is set (``left`` / ``right``),
+    ONLY that physical hand may control - the other hand is ignored even when it is the only one
+    visible; (3) prefer the hand closest to the previously tracked hand (continuity); (4) otherwise
+    the largest (closest to camera); ties broken by leftmost x for full determinism.
     """
     cands = [h for h in hands if h.score >= min_score]
+    if preferred in ("left", "right"):
+        cands = [h for h in cands if h.handedness == preferred]
     if not cands:
         return None
-    if preferred in ("left", "right"):
-        matching = [h for h in cands if h.handedness == preferred]
-        if matching:
-            cands = matching
     if previous_center is not None and len(cands) > 1:
         def dist(h: Hand) -> float:
             return float(np.linalg.norm(palm_center(h.landmarks) - previous_center))
@@ -53,7 +78,7 @@ def select_hand(hands: list[Hand], preferred: str, previous_center: Optional[np.
 
 
 class HandTracker:
-    def __init__(self, cfg: TrackerConfig, mirror: bool):
+    def __init__(self, cfg: TrackerConfig, source_mirrored: bool = False):
         from mediapipe.tasks.python import BaseOptions, vision
 
         path = cfg.model_path or default_model_path()
@@ -68,7 +93,7 @@ class HandTracker:
             min_tracking_confidence=cfg.min_tracking_confidence,
         )
         self._landmarker = vision.HandLandmarker.create_from_options(options)
-        self.mirror = mirror
+        self.source_mirrored = source_mirrored
         self._last_ts = -1
         self.model_path = path
 
@@ -76,23 +101,18 @@ class HandTracker:
         import cv2
         import mediapipe as mp
 
-        if self.mirror:
-            # flipping the frame (not just x) keeps MediaPipe's handedness labels correct:
-            # its classifier assumes a selfie/mirrored view
-            image_bgr = cv2.flip(image_bgr, 1)
-        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+        rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)  # never flipped: labels stay physical (see to_user_view)
         ts = t_ms if t_ms > self._last_ts else self._last_ts + 1
         self._last_ts = ts
         result = self._landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
         hands: list[Hand] = []
         for i, lms in enumerate(result.hand_landmarks):
-            arr = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
-            label, score = "unknown", 0.0
+            raw = np.array([[p.x, p.y, p.z] for p in lms], dtype=np.float32)
+            raw_label, score = "unknown", 0.0
             if i < len(result.handedness) and result.handedness[i]:
                 cat = result.handedness[i][0]
-                label, score = cat.category_name.lower(), float(cat.score)
-                if not self.mirror:
-                    label = {"left": "right", "right": "left"}.get(label, label)
+                raw_label, score = cat.category_name, float(cat.score)
+            arr, label = to_user_view(raw, raw_label, self.source_mirrored)
             hands.append(Hand(arr, label, score))
         return hands
 

@@ -112,6 +112,61 @@ class NotesTest {
   }
 
   @Test
+  void newNoteSuggestionCountsFromTwoAndReusesGaps() throws Exception {
+    assertEquals("New Skrib", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+    Files.writeString(tmp.resolve("New Skrib.html"), "a");
+    assertEquals("New Skrib (2)", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+    Files.writeString(tmp.resolve("New Skrib (2).html"), "b");
+    assertEquals("New Skrib (3)", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+    Files.writeString(tmp.resolve("New Skrib (4).html"), "d"); // gap at (3)
+    assertEquals("New Skrib (3)", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+  }
+
+  @Test
+  void suggestionIsCaseInsensitiveAndCoversAllNoteExtensions() throws Exception {
+    Files.writeString(tmp.resolve("new skrib.TXT"), "plain");
+    assertEquals("New Skrib (2)", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+    Files.createDirectory(tmp.resolve("NEW SKRIB (2)"));
+    assertEquals("New Skrib (3)", NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE));
+    assertTrue(NoteFiles.isTitleTaken(tmp, "New Skrib"));
+    assertEquals("a.b", NoteFiles.title("a.b.html"));
+    assertEquals("x.md", NoteFiles.title("x.md"));
+  }
+
+  @Test
+  void suggestionIsPerDestinationFolder() throws Exception {
+    Files.writeString(tmp.resolve("New Skrib.html"), "a");
+    Path sub = Files.createDirectory(tmp.resolve("Sub"));
+    assertEquals("New Skrib", NoteFiles.suggestTitle(sub, NoteFiles.DEFAULT_TITLE));
+  }
+
+  @Test
+  void createNoteNeverOverwritesEvenWhenFileAppearsAfterSuggestion() throws Exception {
+    String suggested = NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE);
+    Path created = NoteFiles.createNote(tmp, suggested, "<html>1</html>");
+    assertEquals("New Skrib.html", created.getFileName().toString());
+    // another program creates the next suggested name between dialog and creation
+    String next = NoteFiles.suggestTitle(tmp, NoteFiles.DEFAULT_TITLE);
+    Files.writeString(tmp.resolve(next + ".html"), "external");
+    assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> NoteFiles.createNote(tmp, next, "mine"));
+    assertEquals("external", Files.readString(tmp.resolve(next + ".html")));
+    assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> NoteFiles.createNote(tmp, "new skrib", "x"));
+    assertEquals("<html>1</html>", Files.readString(created));
+    try (var l = Files.list(tmp)) {
+      assertTrue(l.noneMatch(AtomicFiles::isTempFile), "no temp files left behind");
+    }
+  }
+
+  @Test
+  void atomicCreateNewRefusesExistingTarget() throws Exception {
+    Path f = tmp.resolve("x.txt");
+    Files.writeString(f, "keep");
+    assertThrows(java.nio.file.FileAlreadyExistsException.class,
+        () -> AtomicFiles.createNew(f, "new".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    assertEquals("keep", Files.readString(f));
+  }
+
+  @Test
   void isInsideDetectsEscapes() {
     assertTrue(NoteFiles.isInside(tmp, tmp.resolve("a/b")));
     assertFalse(NoteFiles.isInside(tmp, tmp.resolve("../x")));

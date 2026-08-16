@@ -111,6 +111,7 @@ public final class GestureService implements AutoCloseable {
     dispatcher.setProfile(p);
     manager.send("configure", Map.of("config", WorkerConfigFactory.live(p)));
     boolean restart = old.cameraIndex != newSettings.cameraIndex || old.mirrorCamera != newSettings.mirrorCamera
+        || old.cameraSourceMirrored != newSettings.cameraSourceMirrored
         || !old.preferredHand.equals(newSettings.preferredHand) || !old.recognizer.equals(newSettings.recognizer)
         || !old.recognizerModel.equals(newSettings.recognizerModel) || old.debugOverlay != newSettings.debugOverlay
         || !old.pythonPath.equals(newSettings.pythonPath);

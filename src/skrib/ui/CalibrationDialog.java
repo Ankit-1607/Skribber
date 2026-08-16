@@ -133,11 +133,24 @@ public final class CalibrationDialog {
     return java.util.Optional.empty();
   }
 
+  /** Physical-hand wording; explains why a visible hand may not be the controlling one. */
+  static String handText(Protocol.Message m, boolean controllingPresent) {
+    if (controllingPresent) {
+      return "Tracking your " + m.str("handedness", "?") + " hand (" + Math.round(m.num("score", 0) * 100) + "%)";
+    }
+    var det = m.body().getAsJsonArray("detected");
+    if (det != null && det.size() > 0) {
+      String seen = det.get(0).getAsJsonObject().get("handedness").getAsString();
+      return "Your " + seen + " hand is visible but ignored: controlling hand is set to " + m.str("controlling_hand", "?");
+    }
+    return "No hand visible";
+  }
+
   private void onMessage(Protocol.Message m) {
     switch (m.type()) {
       case "preview" -> {
         boolean present = m.bool("hand", false);
-        hand.setText(present ? "Hand: " + m.str("handedness", "?") + " (" + Math.round(m.num("score", 0) * 100) + "%)" : "Hand: not visible");
+        hand.setText(handText(m, present));
         pose.setText("Pose: " + (present ? m.str("pose", "-").replace('_', ' ') : "-"));
         double swipe = 0;
         double scroll = 0;

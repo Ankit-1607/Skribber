@@ -17,6 +17,9 @@
     <javafx.version>21.0.13</javafx.version>
     <gson.version>2.13.2</gson.version>
     <junit.version>5.14.5</junit.version>
+    <testfx.version>4.0.18</testfx.version>
+    <!-- desktop UI tests (tag "ui") open real windows; run them with -Pui-tests -->
+    <ui.excluded>ui</ui.excluded>
     <main.class>application.Launcher</main.class>
   </properties>
 
@@ -45,6 +48,18 @@
       <groupId>com.google.code.gson</groupId>
       <artifactId>gson</artifactId>
       <version>${gson.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.testfx</groupId>
+      <artifactId>testfx-junit5</artifactId>
+      <version>${testfx.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testfx</groupId>
+      <artifactId>openjfx-monocle</artifactId>
+      <version>21.0.2</version>
+      <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
@@ -89,8 +104,10 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.5.6</version>
         <configuration>
+          <excludedGroups>${ui.excluded}</excludedGroups>
           <systemPropertyVariables>
             <skrib.workerDir>${project.basedir}/gesture-worker</skrib.workerDir>
+            <skrib.uiShots>${project.build.directory}/ui-shots</skrib.uiShots>
           </systemPropertyVariables>
         </configuration>
       </plugin>
@@ -143,4 +160,34 @@
       </plugin>
     </plugins>
   </build>
+  <profiles>
+    <profile>
+      <!-- real desktop UI acceptance tests (TestFX): mvnw -Pui-tests verify -->
+      <id>ui-tests</id>
+      <properties>
+        <ui.excluded></ui.excluded>
+      </properties>
+    </profile>
+    <profile>
+      <!-- same tests without a display (CI): mvnw -Pui-tests,headless verify -->
+      <id>headless</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <systemPropertyVariables>
+                <testfx.robot>glass</testfx.robot>
+                <testfx.headless>true</testfx.headless>
+                <glass.platform>Monocle</glass.platform>
+                <monocle.platform>Headless</monocle.platform>
+                <prism.order>sw</prism.order>
+              </systemPropertyVariables>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

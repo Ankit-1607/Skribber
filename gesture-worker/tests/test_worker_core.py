@@ -27,7 +27,7 @@ from skrib_worker.protocol import ProtocolError, ProtocolWriter, decode_command
 from skrib_worker.recognizers.base import CONTINUOUS, DISCRETE, Candidate, Hand, Observation
 from skrib_worker.recognizers.kinematic import KinematicRecognizer
 from skrib_worker.simulate import BUILTIN, hand_template, place, run_scenario
-from skrib_worker.tracker import select_hand
+from skrib_worker.tracker import select_hand, to_user_view
 
 
 def run(name_or_segments, cfg: WorkerConfig | None = None, seed: int = 1):
@@ -384,6 +384,72 @@ class TestConfig:
         assert base.policy.sensitivity == 1.0
 
 
+# ------------------------------------------------------------------ handedness / mirroring
+class TestHandedness:
+    """MediaPipe Tasks: labels = subject's physical hand for a NON-mirrored image; mirroring inverts."""
+
+    def _raw(self, x):
+        lm = np.zeros((21, 3), dtype=np.float32)
+        lm[:, 0] = x
+        lm[:, 1] = 0.5
+        return lm
+
+    @pytest.mark.parametrize("raw_label", ["Left", "Right"])
+    def test_normal_camera_keeps_physical_label_and_converts_to_user_view(self, raw_label):
+        lm, label = to_user_view(self._raw(0.2), raw_label, source_mirrored=False)
+        assert label == raw_label.lower()
+        assert lm[0, 0] == pytest.approx(0.8)
+
+    @pytest.mark.parametrize("raw_label,physical", [("Left", "right"), ("Right", "left")])
+    def test_mirrored_driver_inverts_label_and_keeps_coordinates(self, raw_label, physical):
+        lm, label = to_user_view(self._raw(0.2), raw_label, source_mirrored=True)
+        assert label == physical
+        assert lm[0, 0] == pytest.approx(0.2)
+
+    @pytest.mark.parametrize("source_mirrored", [False, True])
+    def test_physical_rightward_motion_is_positive_x(self, source_mirrored):
+        # user moves the hand to THEIR right: in a normal camera image it moves towards image-left
+        # (x decreases); a mirroring driver shows it moving towards image-right.
+        a, b = (0.6, 0.4) if not source_mirrored else (0.4, 0.6)
+        x0 = to_user_view(self._raw(a), "Right", source_mirrored)[0][0, 0]
+        x1 = to_user_view(self._raw(b), "Right", source_mirrored)[0][0, 0]
+        assert x1 > x0
+
+    def test_input_not_mutated_and_unknown_label(self):
+        raw = self._raw(0.3)
+        lm, label = to_user_view(raw, "", False)
+        assert raw[0, 0] == pytest.approx(0.3) and label == "unknown"
+
+    @pytest.mark.parametrize("preview_mirror", [True, False])
+    def test_preview_mirror_does_not_change_recognition(self, preview_mirror):
+        # the preview mirror flag is not an input of the conversion at all
+        cfg = cfgmod.from_dict({"camera": {"mirror": preview_mirror}})
+        lm, label = to_user_view(self._raw(0.25), "Left", cfg.camera.source_mirrored)
+        assert label == "left" and lm[0, 0] == pytest.approx(0.75)
+
+    def test_tracker_detect_passes_unflipped_frame(self, monkeypatch):
+        import types
+        from skrib_worker import tracker as trk
+
+        seen = {}
+
+        class FakeLandmarker:
+            def detect_for_video(self, image, ts):
+                seen["frame"] = image.numpy_view().copy()
+                cat = types.SimpleNamespace(category_name="Left", score=0.95)
+                pts = [types.SimpleNamespace(x=0.1, y=0.5, z=0.0)] * 21
+                return types.SimpleNamespace(hand_landmarks=[pts], handedness=[[cat]])
+
+        t = trk.HandTracker.__new__(trk.HandTracker)
+        t._landmarker, t.source_mirrored, t._last_ts = FakeLandmarker(), False, -1
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        frame[:, 0] = (0, 0, 255)  # red column on the image's left edge (BGR)
+        hands = t.detect(frame, 10)
+        assert seen["frame"][0, 0].tolist() == [255, 0, 0]  # still on the left after BGR->RGB: not flipped
+        assert hands[0].handedness == "left"
+        assert hands[0].landmarks[0, 0] == pytest.approx(0.9)
+
+
 # ------------------------------------------------------------------ hand selection & queue
 class TestHandSelection:
     def _hand(self, x, scale, handed="right", score=0.9):
@@ -392,6 +458,24 @@ class TestHandSelection:
     def test_prefers_handedness(self):
         h = select_hand([self._hand(0.3, 0.2, "left"), self._hand(0.7, 0.1, "right")], "right", None, 0.5)
         assert h.handedness == "right"
+
+    def test_controlling_hand_is_strict(self):
+        # documented behaviour: with a controlling hand set, the other hand never controls
+        assert select_hand([self._hand(0.5, 0.2, "left")], "right", None, 0.5) is None
+        assert select_hand([self._hand(0.5, 0.2, "right")], "left", None, 0.5) is None
+        assert select_hand([self._hand(0.5, 0.2, "left")], "any", None, 0.5).handedness == "left"
+
+    def test_two_hands_loss_and_reacquisition(self):
+        left, right = self._hand(0.3, 0.2, "left"), self._hand(0.7, 0.25, "right")
+        prev = palm_center(left.landmarks)
+        assert select_hand([left, right], "left", prev, 0.5) is left
+        # left hand leaves the frame: the right hand must not take over
+        assert select_hand([right], "left", prev, 0.5) is None
+        # left hand comes back somewhere else (no continuity) -> reacquired
+        back = self._hand(0.55, 0.2, "left")
+        assert select_hand([right, back], "left", None, 0.5) is back
+        # with "any", continuity keeps the previously tracked hand even if the other is larger
+        assert select_hand([left, right], "any", prev, 0.5) is left
 
     def test_largest_when_any(self):
         h = select_hand([self._hand(0.3, 0.1), self._hand(0.7, 0.2)], "any", None, 0.5)

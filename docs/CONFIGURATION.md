@@ -35,9 +35,10 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 | `activeProfile` | `Work` | Active gesture profile |
 | `profiles` | Work, Study, Presentation | Gesture profiles (see below) |
 | `scrollMaxSpeedPx` | 900 | Maximum gesture scroll speed (pixels/second) |
-| `preferredHand` | `any` | `any`, `left`, `right` |
+| `preferredHand` | `any` | Controlling hand: `any`, `left`, `right`. With `left`/`right` **only** that physical hand controls Skrib; the other hand is ignored even if it is the only one visible. |
 | `cameraIndex` | 0 | Camera device index |
-| `mirrorCamera` | true | Mirror the image, so "swipe left" means moving your hand to your left |
+| `mirrorCamera` | true | Preview/overlay only: show a selfie (mirror) view. Gesture directions and hand labels never depend on it: "swipe left" always means moving your hand to **your** left. |
+| `cameraSourceMirrored` | false | Set only if the camera driver already mirrors its image (left/right hand labels appear swapped in setup). |
 | `recognizer` | `kinematic` | `kinematic` (default, no model), `temporal`, `legacy_static` |
 | `recognizerModel` | "" | Path to a `.npz` model bundle (non-kinematic recognizers) |
 | `debugOverlay` | false | Worker opens a local debug window with the landmark overlay (development) |
@@ -100,7 +101,8 @@ exit with code 2 and a clear message.
 |---|---|---|
 | `camera.index`, `width`, `height`, `fps` | 0, 640, 480, 30 | Capture request |
 | `camera.backend` | `auto` | `auto` (DirectShow on Windows), `dshow`, `msmf`, `any` |
-| `camera.mirror` | true | Mirror frames before tracking |
+| `camera.mirror` | true | Preview/debug overlay mirror only |
+| `camera.source_mirrored` | false | Camera/driver delivers mirrored frames (corrects physical labels) |
 | `camera.reconnect_initial_ms` / `reconnect_max_ms` | 500 / 5000 | Reconnect backoff |
 | `camera.max_consecutive_failures` | 15 | Failed reads before the camera is "lost" |
 | `tracker.model_path` | "" | Hand landmarker model. Empty = bundled `models/hand_landmarker.task`. |

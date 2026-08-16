@@ -217,6 +217,7 @@ public class Scene1Controller implements ActionHandler {
     this.context = ctx;
     this.stage = stage;
     Settings s = settings();
+    makeEditorFillPane();
 
     autosaveMenuItem.setSelected(s.autosave);
     autosaveMenuItem.selectedProperty().addListener((obs, oldValue, newValue) -> {
@@ -388,29 +389,48 @@ public class Scene1Controller implements ActionHandler {
       Dialogs.error(stage, "No vault", "Open a vault (folder) first: Vault › Open Vault…");
       return;
     }
-    Path dir = selectedFolder();
+    promptNewNote(selectedFolder(), null);
+  }
+
+  /** File › New Skrib: suggest a free default title, validate, create without ever overwriting. */
+  private void promptNewNote(Path dir, String notice) {
+    String suggestion = NoteFiles.suggestTitle(dir, NoteFiles.DEFAULT_TITLE);
     while (true) {
-      Optional<String> name = Dialogs.text(stage, "Create New Skrib", "Name of the new Skrib (in \"" + dir.getFileName() + "\"):", "New Skrib");
+      String prompt = (notice == null ? "" : notice + "\n\n") + "Name of the new Skrib (in \"" + dir.getFileName() + "\"):";
+      Optional<String> name = Dialogs.text(stage, "Create New Skrib", prompt, suggestion);
       if (name.isEmpty()) return;
+      notice = null;
       Optional<String> problem = NoteFiles.validateName(name.get());
       if (problem.isPresent()) {
         Dialogs.error(stage, "Invalid name", problem.get());
         continue;
       }
-      Path target = dir.resolve(NoteFiles.withNoteExtension(name.get()));
-      if (!NoteFiles.isInside(vault, target)) {
+      String fileName = NoteFiles.withNoteExtension(name.get());
+      if (!NoteFiles.isInside(vault, dir.resolve(fileName))) {
         Dialogs.error(stage, "Invalid name", "The Skrib must be inside the vault.");
         continue;
       }
-      if (Files.exists(target)) {
-        Dialogs.error(stage, "File Creation Error", "A file with the same name already exists. Please enter a different name.");
+      if (NoteFiles.isTitleTaken(dir, NoteFiles.title(fileName))) {
+        Dialogs.error(stage, "Name already used", "A Skrib or file named \"" + NoteFiles.title(fileName)
+            + "\" already exists in this folder. Please choose a different name.");
+        suggestion = NoteFiles.suggestTitle(dir, NoteFiles.title(fileName));
         continue;
       }
       if (!resolveUnsaved()) return;
+      String content = fileName.toLowerCase().endsWith(".txt") ? "" : EMPTY_NOTE;
       ioThen(() -> {
-        AtomicFiles.writeString(target, target.toString().toLowerCase().endsWith(".txt") ? "" : EMPTY_NOTE);
-        return null;
-      }, r -> loadVault(vault, target), "The file could not be created.");
+        try {
+          return NoteFiles.createNote(dir, name.get().trim(), content);
+        } catch (java.nio.file.FileAlreadyExistsException race) {
+          return null; // appeared after the check: nothing was overwritten
+        }
+      }, created -> {
+        if (created == null) {
+          promptNewNote(dir, "\"" + fileName + "\" was just created by another program, so a new name is suggested.");
+        } else {
+          loadVault(vault, created);
+        }
+      }, "The file could not be created.");
       return;
     }
   }
@@ -1114,6 +1134,26 @@ public class Scene1Controller implements ActionHandler {
   }
 
   // ------------------------------------------------------------------ editor helpers
+  /**
+   * Root cause of the "editor uses ~60% of the height" bug: HTMLEditorSkin places its WebView in a
+   * GridPane row without vertical grow, so the WebView keeps its 600 px default preferred height and
+   * the rest of the pane stays blank. Let the WebView grow instead of fixing any pixel height.
+   */
+  private void makeEditorFillPane() {
+    Runnable apply = () -> {
+      WebView w = webView();
+      if (w == null) return;
+      javafx.scene.layout.GridPane.setVgrow(w, javafx.scene.layout.Priority.ALWAYS);
+      javafx.scene.layout.GridPane.setHgrow(w, javafx.scene.layout.Priority.ALWAYS);
+      w.setMinHeight(0);
+      w.setPrefHeight(100); // small preference; vgrow hands it all remaining space
+      w.setMaxHeight(Double.MAX_VALUE);
+      htmlEditor.requestLayout();
+    };
+    htmlEditor.skinProperty().addListener((o, a, b) -> Platform.runLater(apply));
+    Platform.runLater(apply);
+  }
+
   private WebView webView() {
     return (WebView) htmlEditor.lookup("WebView");
   }

@@ -28,7 +28,8 @@ class CameraConfig:
     height: int = 480
     fps: int = 30
     backend: str = "auto"  # auto | dshow | msmf | any
-    mirror: bool = True  # selfie view: user's right == +x
+    mirror: bool = True  # PREVIEW/overlay only: show a selfie (mirror) view. Recognition always uses user view.
+    source_mirrored: bool = False  # the camera/driver already delivers mirrored frames
     reconnect_initial_ms: int = 500
     reconnect_max_ms: int = 5000
     max_consecutive_failures: int = 15

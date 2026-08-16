@@ -36,7 +36,10 @@ public class Settings {
   public int scrollMaxSpeedPx = 900;
   public String preferredHand = "any"; // any | left | right
   public int cameraIndex = 0;
+  /** Preview/overlay only: show a selfie (mirror) view. Recognition and labels never depend on it. */
   public boolean mirrorCamera = true;
+  /** The camera driver itself delivers mirrored frames (rare; corrects physical left/right). */
+  public boolean cameraSourceMirrored = false;
   public String recognizer = "kinematic"; // kinematic | temporal | legacy_static
   public String recognizerModel = "";
   public boolean debugOverlay = false;

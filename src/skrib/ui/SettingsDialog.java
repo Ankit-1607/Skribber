@@ -193,6 +193,7 @@ public final class SettingsDialog {
     GridPane g = grid();
     Spinner<Integer> cam = intSpinner(0, 16, s.cameraIndex, v -> s.cameraIndex = v);
     CheckBox mirror = check(s.mirrorCamera, v -> s.mirrorCamera = v);
+    CheckBox sourceMirrored = check(s.cameraSourceMirrored, v -> s.cameraSourceMirrored = v);
     ComboBox<String> hand = new ComboBox<>(FXCollections.observableArrayList("any", "right", "left"));
     hand.setValue(s.preferredHand);
     hand.setOnAction(e -> { s.preferredHand = hand.getValue(); revalidate(); });
@@ -215,8 +216,9 @@ public final class SettingsDialog {
     Spinner<Integer> restarts = intSpinner(0, 20, s.workerMaxRestarts, v -> s.workerMaxRestarts = v);
     int r = 0;
     g.addRow(r++, new Label("Camera index"), cam);
-    g.addRow(r++, new Label("Mirror (selfie view)"), mirror);
-    g.addRow(r++, new Label("Controlling hand"), hand);
+    g.addRow(r++, new Label("Mirror the preview (selfie view)"), mirror);
+    g.addRow(r++, new Label("Camera already mirrors its image"), sourceMirrored);
+    g.addRow(r++, new Label("Controlling hand (only this hand controls)"), hand);
     g.addRow(r++, new Label("Recognizer"), rec);
     g.addRow(r++, new Label("Model bundle"), new HBox(6, model, browse));
     g.addRow(r++, new Label("Debug camera overlay"), overlay);

@@ -58,6 +58,7 @@ public class NoteApplication extends Application {
     if (controller != null) controller.shutdown();
     if (context != null) context.shutdown();
     LOG.info("Skrib stopped");
+    Log.shutdown();
   }
 
   public static void main(String[] args) {

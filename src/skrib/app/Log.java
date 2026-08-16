@@ -87,6 +87,18 @@ public final class Log {
     configured = true;
   }
 
+  /** Close the log file (releases the file lock) - called when the application stops. */
+  public static synchronized void shutdown() {
+    Logger root = Logger.getLogger("");
+    for (Handler h : root.getHandlers()) {
+      if (h instanceof FileHandler) {
+        root.removeHandler(h);
+        h.close();
+      }
+    }
+    configured = false;
+  }
+
   /** Delete log files older than the configured retention period (privacy control). */
   public static int purgeOldLogs(Path dir, int retentionDays) {
     if (retentionDays <= 0 || !Files.isDirectory(dir)) return 0;

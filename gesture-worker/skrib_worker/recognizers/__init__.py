@@ -22,5 +22,5 @@ def create(cfg: WorkerConfig) -> Recognizer:
     if kind == "legacy_static":
         from .static_legacy import LegacyStaticRecognizer
 
-        return LegacyStaticRecognizer(bundle, cfg.camera.mirror)
+        return LegacyStaticRecognizer(bundle, True)  # landmarks are always user view; the legacy model expects raw camera view
     raise ValueError(f"unknown recognizer kind {kind!r}")

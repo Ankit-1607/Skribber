@@ -13,7 +13,7 @@ public final class WorkerConfigFactory {
   /** Full startup configuration (written to a JSON file passed via --config). */
   public static Map<String, Object> startup(Settings s) {
     Map<String, Object> cfg = new LinkedHashMap<>();
-    cfg.put("camera", Map.of("index", s.cameraIndex, "mirror", s.mirrorCamera));
+    cfg.put("camera", Map.of("index", s.cameraIndex, "mirror", s.mirrorCamera, "source_mirrored", s.cameraSourceMirrored));
     cfg.put("tracker", Map.of("preferred_hand", s.preferredHand));
     Map<String, Object> rec = new LinkedHashMap<>();
     rec.put("kind", s.recognizer);

@@ -58,7 +58,7 @@ class CameraInput:
 
         self.cfg = cfg
         self.queue = LatestFrameQueue()
-        self.tracker = HandTracker(cfg.tracker, cfg.camera.mirror)
+        self.tracker = HandTracker(cfg.tracker, cfg.camera.source_mirrored)
         self.camera = CameraSource(cfg.camera, self.queue, on_status)
         self.detect_ms = RollingStat()
         self.last_frame = None
@@ -153,6 +153,7 @@ class Worker:
         self.preview = False
         self.hand_present = False
         self._prev_center = None
+        self._detected: list = []
         self._last_cmd_t = monotonic_ms()
         self._last_telemetry = 0
         self._last_preview = 0
@@ -236,6 +237,7 @@ class Worker:
     def _select(self, hands: list[Hand]) -> Optional[Hand]:
         from .tracker import select_hand
 
+        self._detected = [(x.handedness, round(float(x.score), 3)) for x in hands]
         h = select_hand(hands, self.cfg.tracker.preferred_hand, self._prev_center, self.cfg.tracker.min_hand_score)
         self._prev_center = None if h is None else palm_center(h.landmarks)
         return h
@@ -265,7 +267,10 @@ class Worker:
         if not self.preview or now - self._last_preview < 1000.0 / self.cfg.telemetry.preview_hz:
             return
         self._last_preview = now
-        payload = {"hand": hand is not None, "candidates": [{"name": c.name, "confidence": round(c.confidence, 3), "value": round(c.value, 3)} for c in cands]}
+        payload = {"hand": hand is not None,
+                   "detected": [{"handedness": d[0], "score": d[1]} for d in getattr(self, "_detected", [])],
+                   "controlling_hand": self.cfg.tracker.preferred_hand,
+                   "candidates": [{"name": c.name, "confidence": round(c.confidence, 3), "value": round(c.value, 3)} for c in cands]}
         if hand is not None:
             cx, cy = palm_center(hand.landmarks)
             payload.update(handedness=hand.handedness, score=round(hand.score, 3), pose=classify_pose(hand.landmarks), x=round(float(cx), 3), y=round(float(cy), 3))
@@ -344,11 +349,15 @@ class Worker:
         frame = provider.last_frame
         if frame is None:
             return
-        img = cv2.flip(frame.image, 1) if self.cfg.camera.mirror else frame.image.copy()
+        # landmarks are in user view; show the frame in user view too unless the preview is unmirrored
+        user_view = frame.image if self.cfg.camera.source_mirrored else cv2.flip(frame.image, 1)
+        img = user_view.copy() if self.cfg.camera.mirror else cv2.flip(user_view, 1)
         h, w = img.shape[:2]
         if hand is not None:
             for x, y, _ in hand.landmarks:
-                cv2.circle(img, (int(x * w), int(y * h)), 3, (0, 200, 0), -1)
+                px = x if self.cfg.camera.mirror else 1.0 - x
+                cv2.circle(img, (int(px * w), int(y * h)), 3, (0, 200, 0), -1)
+            cv2.putText(img, f"physical {hand.handedness} hand", (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         cv2.putText(img, f"{self.policy.state()['discrete']} / {self.policy.state()['continuous']}", (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
         cv2.imshow("Skrib gesture debug (local only)", img)
         cv2.waitKey(1)

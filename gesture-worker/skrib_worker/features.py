@@ -159,7 +159,7 @@ def legacy_xy42(lm: np.ndarray) -> np.ndarray:
     """Feature vector used by the original Skrib RandomForest: raw image x,y of 21 landmarks.
 
     Note: the original model was trained on UNMIRRORED frames; callers must pass unmirrored
-    coordinates (x -> 1 - x when camera.mirror is true).
+    coordinates (x -> 1 - x of Skrib's user-view landmarks).
     """
     lm = np.asarray(lm, dtype=np.float32)
     return lm[:, :2].reshape(-1)

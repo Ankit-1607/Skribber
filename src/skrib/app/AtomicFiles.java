@@ -45,6 +45,28 @@ public final class AtomicFiles {
     }
   }
 
+  /**
+   * Create {@code target} with {@code data}, failing with {@link java.nio.file.FileAlreadyExistsException}
+   * if anything exists at that path - including a file that appeared after the caller checked. The
+   * content is written and fsynced to a temp sibling first, then renamed WITHOUT replace (on Windows
+   * {@code MoveFileEx} without {@code MOVEFILE_REPLACE_EXISTING}), so an existing file is never touched.
+   */
+  public static void createNew(Path target, byte[] data) throws IOException {
+    Path dir = target.toAbsolutePath().getParent();
+    if (dir != null) Files.createDirectories(dir);
+    Path tmp = Files.createTempFile(dir, TEMP_PREFIX, ".tmp");
+    try {
+      try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+        ByteBuffer buf = ByteBuffer.wrap(data);
+        while (buf.hasRemaining()) ch.write(buf);
+        ch.force(true);
+      }
+      Files.move(tmp, target); // no REPLACE_EXISTING, no ATOMIC_MOVE (which would replace on Windows)
+    } finally {
+      Files.deleteIfExists(tmp);
+    }
+  }
+
   public static boolean isTempFile(Path p) {
     return p.getFileName() != null && p.getFileName().toString().startsWith(TEMP_PREFIX);
   }

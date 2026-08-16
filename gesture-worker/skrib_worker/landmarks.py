@@ -2,8 +2,8 @@
 
 Coordinate convention (used everywhere in Skrib):
   * landmarks are a float32 array of shape [21, 3] in MediaPipe image-normalised units
-    (x, y in [0, 1] of the frame, z relative depth), AFTER optional mirroring, so that with
-    ``camera.mirror = true`` +x is the user's right and +y is down.
+    (x, y in [0, 1] of the frame, z relative depth) in USER VIEW (see tracker.to_user_view):
+    +x is always the user's own right and +y is down, regardless of the preview mirror setting.
   * "hand units" = distances divided by the hand scale (wrist -> middle-finger MCP), which
     makes motion thresholds independent of the distance between hand and camera.
 """

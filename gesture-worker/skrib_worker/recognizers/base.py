@@ -21,7 +21,7 @@ CONTINUOUS = "continuous"  # control signal with a value (scroll)
 
 @dataclass(frozen=True)
 class Hand:
-    landmarks: np.ndarray  # [21, 3], image-normalised, mirrored per camera.mirror
+    landmarks: np.ndarray  # [21, 3], image-normalised, user view (+x = user's right)
     handedness: str  # "left" | "right" (user's physical hand) | "unknown"
     score: float
 
