@@ -3,7 +3,7 @@ package skrib.app;
 /** Application identity and version (version comes from the jar manifest when packaged). */
 public final class AppInfo {
   public static final String NAME = "Skrib";
-  public static final int SETTINGS_SCHEMA_VERSION = 1;
+  public static final int SETTINGS_SCHEMA_VERSION = 2;
 
   private AppInfo() {}
 

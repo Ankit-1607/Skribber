@@ -153,6 +153,27 @@ public final class SettingsValidator {
       s.recognizer = "kinematic";
       fixes.add("recognizer reset to kinematic");
     }
+    // workspace (schema 2)
+    if (s.vaults == null) s.vaults = new ArrayList<>();
+    s.vaults.removeIf(v -> v == null || v.path == null || v.path.isBlank());
+    for (Settings.VaultEntry v : s.vaults) {
+      if (v.expanded == null) v.expanded = new ArrayList<>();
+    }
+    if (s.openVaults == null) s.openVaults = new ArrayList<>();
+    s.openVaults.removeIf(p -> p == null || p.isBlank());
+    if (s.openTabs == null) s.openTabs = new ArrayList<>();
+    s.openTabs.removeIf(t -> t == null || t.vault == null || t.note == null || t.note.isBlank());
+    if (s.vaultPath != null && !s.vaultPath.isBlank() && s.vaults.isEmpty() && s.openVaults.isEmpty()) {
+      // legacy single-vault value (pre-2.0 Preferences import or a hand-written file)
+      s.vaults.add(new Settings.VaultEntry(s.vaultPath));
+      s.openVaults.add(s.vaultPath);
+      s.activeVault = s.vaultPath;
+      fixes.add("legacy vault added to workspace");
+    }
+    if (s.activeTab < -1 || s.activeTab >= s.openTabs.size()) s.activeTab = s.openTabs.isEmpty() ? -1 : 0;
+    if (!Set.of("light", "dark", "system").contains(s.theme)) { s.theme = "system"; fixes.add("theme reset"); }
+    if (!Set.of("vault", "all").contains(s.searchScope)) s.searchScope = "vault";
+    if (!(s.sidebarDivider > 0.05 && s.sidebarDivider < 0.8)) s.sidebarDivider = d.sidebarDivider;
     if (s.recentNotes == null) s.recentNotes = new ArrayList<>();
     if (s.pinnedNotes == null) s.pinnedNotes = new ArrayList<>();
     if (s.pythonPath == null) s.pythonPath = "";

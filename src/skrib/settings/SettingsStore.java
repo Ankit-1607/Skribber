@@ -85,7 +85,55 @@ public final class SettingsStore {
       // v0 -> v1: no field renames; stamp the version
       v = 1;
     }
+    if (v < 2) {
+      // v1 -> v2: single vault -> multi-vault workspace. The previously selected vault becomes the
+      // first (active) open vault and its most recent note the first restored tab. Nothing is dropped:
+      // vaultPath, recentNotes and pinnedNotes keep their meaning.
+      if (obj.has("vaultPath") && obj.get("vaultPath").isJsonPrimitive()) {
+        String vp = obj.get("vaultPath").getAsString();
+        if (!vp.isBlank()) {
+          com.google.gson.JsonArray vaults = new com.google.gson.JsonArray();
+          JsonObject entry = new JsonObject();
+          entry.addProperty("path", vp);
+          vaults.add(entry);
+          obj.add("vaults", vaults);
+          com.google.gson.JsonArray open = new com.google.gson.JsonArray();
+          open.add(vp);
+          obj.add("openVaults", open);
+          obj.addProperty("activeVault", vp);
+          if (obj.has("recentNotes") && obj.get("recentNotes").isJsonArray()) {
+            for (var el : obj.getAsJsonArray("recentNotes")) {
+              String note = el.getAsString();
+              String rel = relativeTo(vp, note);
+              if (rel != null) {
+                com.google.gson.JsonArray tabs = new com.google.gson.JsonArray();
+                JsonObject tab = new JsonObject();
+                tab.addProperty("vault", vp);
+                tab.addProperty("note", rel);
+                tabs.add(tab);
+                obj.add("openTabs", tabs);
+                obj.addProperty("activeTab", 0);
+                break;
+              }
+            }
+          }
+        }
+      }
+      v = 2;
+    }
     obj.addProperty("schemaVersion", v);
+  }
+
+  /** {@code note} relative to {@code vault} with '/' separators, or null if it is not inside. */
+  static String relativeTo(String vault, String note) {
+    try {
+      Path v = Path.of(vault).toAbsolutePath().normalize();
+      Path n = Path.of(note).toAbsolutePath().normalize();
+      if (!n.startsWith(v) || n.equals(v)) return null;
+      return v.relativize(n).toString().replace('\\', '/');
+    } catch (RuntimeException e) {
+      return null;
+    }
   }
 
   public synchronized void save(Settings s) throws IOException {

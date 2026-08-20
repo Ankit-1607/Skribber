@@ -64,7 +64,62 @@ class SettingsTest {
     assertEquals("D:/v", s.vaultPath);
     assertTrue(s.autosave);
     assertTrue(Files.exists(dir.resolve("settings.json.v0.bak")));
-    assertEquals(1, s.schemaVersion);
+    assertEquals(skrib.app.AppInfo.SETTINGS_SCHEMA_VERSION, s.schemaVersion);
+  }
+
+  @Test
+  void schema1SingleVaultMigratesToWorkspaceWithoutLosingData() throws Exception {
+    Path f = dir.resolve("settings.json");
+    String v1 = "{\"schemaVersion\":1,\"vaultPath\":\"C:/Notes\",\"recentNotes\":[\"D:/elsewhere/x.html\",\"C:/Notes/Projects/todo.html\"],"
+        + "\"pinnedNotes\":[\"C:/Notes/a.html\"],\"autosave\":true}";
+    Files.writeString(f, v1, StandardCharsets.UTF_8);
+    Settings s = new SettingsStore(f).load(null);
+    assertEquals(2, s.schemaVersion);
+    assertEquals("C:/Notes", s.vaultPath, "legacy value kept for older Skrib versions");
+    assertEquals(1, s.vaults.size());
+    assertEquals("C:/Notes", s.vaults.get(0).path);
+    assertEquals(List.of("C:/Notes"), s.openVaults);
+    assertEquals("C:/Notes", s.activeVault);
+    assertEquals(1, s.openTabs.size(), "most recent note inside the vault becomes the restored tab");
+    assertEquals("Projects/todo.html", s.openTabs.get(0).note);
+    assertEquals(0, s.activeTab);
+    assertEquals(List.of("D:/elsewhere/x.html", "C:/Notes/Projects/todo.html"), s.recentNotes);
+    assertEquals(List.of("C:/Notes/a.html"), s.pinnedNotes);
+    assertTrue(s.autosave);
+    assertEquals("system", s.theme);
+    assertTrue(Files.exists(dir.resolve("settings.json.v1.bak")), "original schema-1 file backed up");
+    assertEquals(v1, Files.readString(dir.resolve("settings.json.v1.bak")));
+  }
+
+  @Test
+  void schema1WithoutVaultMigratesToEmptyWorkspace() throws Exception {
+    Path f = dir.resolve("settings.json");
+    Files.writeString(f, "{\"schemaVersion\":1}", StandardCharsets.UTF_8);
+    Settings s = new SettingsStore(f).load(null);
+    assertTrue(s.vaults.isEmpty() && s.openVaults.isEmpty() && s.openTabs.isEmpty());
+    assertEquals(-1, s.activeTab);
+  }
+
+  @Test
+  void workspaceRoundTripAndSanitizing() throws Exception {
+    Path f = dir.resolve("settings.json");
+    Settings s = new Settings();
+    s.vaults.add(new Settings.VaultEntry("C:/A"));
+    s.openVaults.add("C:/A");
+    s.openTabs.add(new Settings.TabEntry("C:/A", "n.html"));
+    s.openTabs.add(new Settings.TabEntry(null, "broken"));
+    s.activeTab = 7;
+    s.theme = "neon";
+    SettingsValidator.sanitize(s);
+    assertEquals(1, s.openTabs.size());
+    assertEquals(0, s.activeTab);
+    assertEquals("system", s.theme);
+    s.theme = "dark";
+    new SettingsStore(f).save(s);
+    Settings back = new SettingsStore(f).load(null);
+    assertEquals("dark", back.theme);
+    assertEquals("n.html", back.openTabs.get(0).note);
+    assertEquals("C:/A", back.vaults.get(0).path);
   }
 
   @Test
