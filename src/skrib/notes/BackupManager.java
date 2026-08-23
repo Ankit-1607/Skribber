@@ -60,6 +60,24 @@ public final class BackupManager {
     return new Backup(target, now, Files.size(target));
   }
 
+  /**
+   * Store {@code content} (e.g. unsaved editor text the user chose not to write over a file that
+   * changed on disk) as a backup of {@code note}, regardless of the rate limit.
+   */
+  public synchronized Backup backupContent(Path vault, Path note, String content) throws IOException {
+    Path dir = dirFor(vault, note);
+    Files.createDirectories(dir);
+    Instant now = Instant.now();
+    Path target = dir.resolve(STAMP.format(now) + ".bak");
+    while (Files.exists(target)) {
+      now = now.plusMillis(1);
+      target = dir.resolve(STAMP.format(now) + ".bak");
+    }
+    skrib.app.AtomicFiles.writeString(target, content);
+    if (keep > 0) prune(vault, note);
+    return new Backup(target, now, Files.size(target));
+  }
+
   /** Newest first. */
   public List<Backup> list(Path vault, Path note) throws IOException {
     Path dir = dirFor(vault, note);

@@ -1,0 +1,2130 @@
+package application;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Stream;
+import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
+import javafx.animation.Timeline;
+import javafx.application.Platform;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckMenuItem;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuBar;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.SplitPane;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
+import javafx.scene.control.TreeView;
+import javafx.scene.input.KeyCombination;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import skrib.actions.ActionRegistry;
+import skrib.actions.AppAction;
+import skrib.app.AppContext;
+import skrib.app.AppInfo;
+import skrib.app.AtomicFiles;
+import skrib.app.Log;
+import skrib.notes.BackupManager;
+import skrib.notes.NoteExporter;
+import skrib.notes.NoteFiles;
+import skrib.notes.NoteIndex;
+import skrib.settings.GestureProfile;
+import skrib.settings.Settings;
+import skrib.settings.Shortcuts;
+import skrib.ui.BackupDialog;
+import skrib.ui.CalibrationDialog;
+import skrib.ui.DiagnosticsWindow;
+import skrib.ui.Dialogs;
+import skrib.ui.SettingsDialog;
+import skrib.ui.main.CommandPalette;
+import skrib.ui.main.EditorFactory;
+import skrib.ui.main.GestureController;
+import skrib.ui.main.GestureController.UiContext;
+import skrib.ui.main.Icons;
+import skrib.ui.main.NoteTab;
+import skrib.ui.main.ThemeManager;
+import skrib.ui.main.VaultSidebar;
+import skrib.workspace.Workspace;
+
+/**
+ * Main window: composes the toolbar, vault sidebar, note tabs and status bar, owns the action
+ * registry (menus, shortcuts, command palette and gestures all run the same actions) and the
+ * multi-vault session.
+ *
+ * <p>Threading: everything here is FX-thread confined. Disk I/O runs on {@code io()} (one
+ * serial thread, so saves keep their order) and results come back with {@link Platform#runLater}.
+ * Every asynchronous scan/search carries a generation number and the target vault, so a stale
+ * result can never be shown for another vault.
+ */
+public final class MainWindow implements VaultSidebar.Listener, GestureController.Targets {
+  private static final Logger LOG = Log.get(MainWindow.class);
+  private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+  static final String EMPTY_NOTE = "<html dir=\"ltr\"><head></head><body contenteditable=\"true\"></body></html>";
+  private static final String[] VAULT_COLORS = {"#2f6fde", "#c2410c", "#15803d", "#9333ea", "#b45309", "#0e7490", "#be185d", "#4d7c0f"};
+
+  private final AppContext context;
+  private final Stage stage;
+  private final ThemeManager theme;
+  private final Workspace workspace = new Workspace();
+  private final ActionRegistry actions = new ActionRegistry();
+  private final Map<KeyCombination, String> keymap = new LinkedHashMap<>();
+  private final Map<String, VaultState> vaultStates = new HashMap<>();
+  private final AtomicInteger searchGeneration = new AtomicInteger();
+  private final PauseTransition searchDebounce = new PauseTransition(Duration.millis(220));
+  private final PauseTransition feedbackTimer = new PauseTransition(Duration.seconds(2.5));
+  private final Timeline autosaveTicker;
+  private final BorderPane root = new BorderPane();
+  private final VaultSidebar sidebar;
+  private final TabPane tabs = new TabPane();
+  private final StackPane editorArea = new StackPane();
+  private final VBox emptyState = new VBox();
+  private final SplitPane split = new SplitPane();
+  private final Label wordCount = new Label("");
+  private final Label saveStatus = new Label("");
+  private final Label feedback = new Label("");
+  private final Label contextLabel = new Label("");
+  private final Label gestureStatus = new Label("");
+  private final Label cameraLabel = new Label("Camera off");
+  private final Button gestureChip = new Button();
+  private final MenuBar menuBar = new MenuBar();
+  private final List<Runnable> menuRefreshers = new ArrayList<>();
+  private GestureController gestures;
+  private CommandPalette<AppAction> palette;
+  private CommandPalette<Path> switcher;
+  private CheckMenuItem gesturesToggleItem;
+  private CheckMenuItem pauseItem;
+  private Menu recentMenu;
+  private Menu profileMenu;
+  private boolean suppressGestureToggle;
+  private boolean failureShown;
+  private boolean sidebarVisible = true;
+  private boolean restoring;
+  private String pendingSearchQuery = "";
+
+  /** Per-vault scan state. */
+  private static final class VaultState {
+    NoteIndex.Node root;
+    List<Path> notes = List.of();
+    int generation;
+  }
+
+  private Settings settings() { return context.settings(); }
+
+  private volatile boolean closed;
+
+  /** The serial I/O executor; work submitted after shutdown is dropped (window already closed). */
+  private java.util.concurrent.Executor io() {
+    return r -> {
+      if (closed) return;
+      try {
+        context.io().execute(r);
+      } catch (java.util.concurrent.RejectedExecutionException e) {
+        LOG.fine("I/O task after shutdown ignored");
+      }
+    };
+  }
+
+  public MainWindow(AppContext context, Stage stage, ThemeManager theme) {
+    this.context = context;
+    this.stage = stage;
+    this.theme = theme;
+    this.sidebar = new VaultSidebar(this);
+    sidebar.setPinnedPredicate(p -> settings().pinnedNotes.contains(norm(p).toString()));
+    sidebar.setVaultColors(this::vaultColor);
+    sidebar.setHitLabel(p -> workspace.vaultFor(p).map(v -> v.name() + " › " + v.root().relativize(p).toString().replace('\\', '/'))
+        .orElse(p.getFileName().toString()));
+    autosaveTicker = new Timeline(new KeyFrame(Duration.millis(400), e -> autosaveTick()));
+    autosaveTicker.setCycleCount(Timeline.INDEFINITE);
+  }
+
+  // ================================================================== build
+  public Parent build() {
+    registerActions();
+    gestures = new GestureController(context.paths(), settings(), actions, this, stage);
+    buildMenus();
+    tabs.getStyleClass().add("note-tabs");
+    tabs.setId("noteTabs");
+    tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
+    tabs.setTabDragPolicy(TabPane.TabDragPolicy.REORDER);
+    tabs.getSelectionModel().selectedItemProperty().addListener((o, a, t) -> onTabSelected((NoteTab) t));
+    tabs.getTabs().addListener((javafx.collections.ListChangeListener<Tab>) c -> {
+      updateEmptyState();
+      if (!restoring) persistSession();
+    });
+    buildEmptyState();
+    editorArea.getStyleClass().add("editor-area");
+    editorArea.getChildren().addAll(tabs, emptyState);
+    split.getItems().addAll(sidebar.node(), editorArea);
+    split.setDividerPositions(settings().sidebarDivider);
+    SplitPane.setResizableWithParent(sidebar.node(), false);
+    split.getDividers().get(0).positionProperty().addListener((o, a, b) -> {
+      if (sidebarVisible) settings().sidebarDivider = b.doubleValue();
+    });
+    root.setTop(new VBox(menuBar, buildToolbar()));
+    root.setCenter(split);
+    root.setBottom(buildStatusBar());
+    searchDebounce.setOnFinished(e -> runSearch());
+    feedbackTimer.setOnFinished(e -> feedback.setText(""));
+    gestures.setViewListener(this::showGestureView);
+    gestures.service().addStatusListener(st -> Platform.runLater(() -> onGestureStatus(st)));
+    autosaveTicker.play();
+    updateEmptyState();
+    return root;
+  }
+
+  /** After the scene exists: shortcuts, theme listeners, session restore. */
+  public void attach(Scene scene) {
+    scene.addEventFilter(KeyEvent.KEY_PRESSED, this::onShortcut);
+    scene.focusOwnerProperty().addListener((o, a, b) -> {
+      gestures.contextChanged();
+      contextLabel.setText("Gestures act on: " + currentContext().label);
+    });
+    stage.focusedProperty().addListener((o, a, focused) -> {
+      if (focused) {
+        theme.refreshSystemTheme();
+        checkExternalChanges();
+        refreshVaultStatus();
+      }
+    });
+    theme.addListener(dark -> forEachTab(t -> t.editor().setDark(dark)));
+    applyShortcuts();
+    rebuildProfileMenu();
+    if (!settings().showNotesList) toggleSidebar();
+    restoreSession();
+    updateTitle();
+    if (Boolean.getBoolean("skrib.autostartGestures") || "true".equalsIgnoreCase(System.getenv("SKRIB_AUTOSTART_GESTURES"))) {
+      Platform.runLater(() -> gesturesToggleItem.setSelected(true));
+    }
+  }
+
+  // ================================================================== actions
+  private void registerActions() {
+    // ---- note
+    reg(AppAction.of("note.new", "New note…").category("Note").shortcut(Shortcuts.NEW_NOTE).enabledWhen(this::hasUsableVault)
+        .description("Create a note in the selected folder").run(this::newNote));
+    reg(AppAction.of("note.save", "Save note").category("Note").shortcut(Shortcuts.SAVE).enabledWhen(() -> currentTab() != null)
+        .gestureSafe().run(() -> saveTab(currentTab(), true)));
+    reg(AppAction.of("note.saveAll", "Save all notes").category("Note").enabledWhen(() -> anyDirty()).run(this::saveAll));
+    reg(AppAction.of("note.close", "Close tab").category("Note").shortcut(Shortcuts.CLOSE_NOTE).enabledWhen(() -> currentTab() != null)
+        .run(() -> closeTab(currentTab())));
+    reg(AppAction.of("note.rename", "Rename note…").category("Note").enabledWhen(() -> selectedOrCurrentNote() != null).run(this::renameNote));
+    reg(AppAction.of("note.delete", "Delete note…").category("Note").enabledWhen(() -> selectedNoteInTree() != null).destructive()
+        .run(this::deleteNote));
+    reg(AppAction.of("folder.new", "New folder…").category("Note").enabledWhen(this::hasUsableVault).run(this::newFolder));
+    reg(AppAction.of("folder.delete", "Delete folder…").category("Note").enabledWhen(() -> selectedFolderInTree() != null).destructive()
+        .run(this::deleteFolder));
+    reg(AppAction.of("note.next", "Next note").category("Navigate").shortcut(Shortcuts.NEXT_NOTE).enabledWhen(this::hasUsableVault)
+        .gestureSafe().run(() -> navigateNote(+1)));
+    reg(AppAction.of("note.prev", "Previous note").category("Navigate").shortcut(Shortcuts.PREV_NOTE).enabledWhen(this::hasUsableVault)
+        .gestureSafe().run(() -> navigateNote(-1)));
+    reg(AppAction.of("tab.next", "Next tab").category("Navigate").shortcut(Shortcuts.NEXT_TAB).enabledWhen(() -> tabs.getTabs().size() > 1)
+        .gestureSafe().run(() -> cycleTab(+1)));
+    reg(AppAction.of("tab.prev", "Previous tab").category("Navigate").shortcut(Shortcuts.PREV_TAB).enabledWhen(() -> tabs.getTabs().size() > 1)
+        .gestureSafe().run(() -> cycleTab(-1)));
+    reg(AppAction.of("context.next", "Next item (focused list)").category("Navigate").gestureSafe().run(() -> moveInContext(+1)));
+    reg(AppAction.of("context.prev", "Previous item (focused list)").category("Navigate").gestureSafe().run(() -> moveInContext(-1)));
+    reg(AppAction.of("note.togglePin", "Add/remove favourite").category("Note").enabledWhen(() -> selectedOrCurrentNote() != null)
+        .run(this::togglePin));
+    reg(AppAction.of("note.import", "Import (Markdown / text / HTML)…").category("Note").enabledWhen(this::hasUsableVault).run(this::importNotes));
+    reg(AppAction.of("note.export", "Export current note…").category("Note").enabledWhen(() -> currentTab() != null).run(this::exportNote));
+    reg(AppAction.of("vault.exportMarkdown", "Export vault as Markdown…").category("Vault").enabledWhen(this::hasUsableVault).run(this::exportVault));
+    reg(AppAction.of("note.restoreBackup", "Restore current note from backup…").category("Note").enabledWhen(() -> currentTab() != null)
+        .run(this::restoreBackup));
+    reg(AppAction.of("note.quickSwitch", "Open note by name…").category("Navigate").shortcut(Shortcuts.QUICK_SWITCHER)
+        .enabledWhen(this::hasUsableVault).run(this::showQuickSwitcher));
+    // ---- edit
+    reg(AppAction.of("edit.find", "Find & replace in note").category("Edit").shortcut(Shortcuts.FIND_IN_NOTE)
+        .enabledWhen(() -> currentTab() != null).run(() -> currentTab().editor().showFind(true)));
+    // ---- vault
+    reg(AppAction.of("vault.open", "Open vault…").category("Vault").shortcut(Shortcuts.OPEN_VAULT).run(this::openVaultDialog));
+    reg(AppAction.of("vault.create", "New vault (folder)…").category("Vault").run(this::createVault));
+    reg(AppAction.of("vault.close", "Close active vault").category("Vault").enabledWhen(() -> workspace.active().isPresent())
+        .run(() -> workspace.active().ifPresent(this::closeVault)));
+    reg(AppAction.of("vault.refresh", "Refresh").category("Vault").enabledWhen(() -> workspace.active().isPresent())
+        .run(() -> { refreshVaultStatus(); workspace.active().ifPresent(v -> scanVault(v, null)); }));
+    // ---- view
+    reg(AppAction.of("view.search", "Search notes").category("View").shortcut(Shortcuts.SEARCH).run(this::focusSearch));
+    reg(AppAction.of("view.toggleSidebar", "Show/hide sidebar").category("View").shortcut(Shortcuts.TOGGLE_NOTES_LIST).gestureSafe()
+        .run(this::toggleSidebar));
+    reg(AppAction.of("view.zoomIn", "Zoom in").category("View").shortcut(Shortcuts.ZOOM_IN).gestureSafe().run(() -> zoomBy(1.1)));
+    reg(AppAction.of("view.zoomOut", "Zoom out").category("View").shortcut(Shortcuts.ZOOM_OUT).gestureSafe().run(() -> zoomBy(1 / 1.1)));
+    reg(AppAction.of("view.zoomReset", "Reset zoom").category("View").shortcut(Shortcuts.ZOOM_RESET).gestureSafe().run(() -> setZoom(1.0)));
+    reg(AppAction.of("editor.scrollUp", "Scroll up").category("View").gestureSafe().enabledWhen(() -> currentTab() != null)
+        .run(() -> currentTab().editor().scrollBy(-120)));
+    reg(AppAction.of("editor.scrollDown", "Scroll down").category("View").gestureSafe().enabledWhen(() -> currentTab() != null)
+        .run(() -> currentTab().editor().scrollBy(120)));
+    reg(AppAction.of("view.theme.light", "Light theme").category("View").run(() -> setTheme("light")));
+    reg(AppAction.of("view.theme.dark", "Dark theme").category("View").run(() -> setTheme("dark")));
+    reg(AppAction.of("view.theme.system", "Theme: follow Windows").category("View").run(() -> setTheme("system")));
+    reg(AppAction.of("view.reducedMotion", "Toggle reduced motion").category("View").run(() -> {
+      settings().reducedMotion = !settings().reducedMotion;
+      context.saveSettingsAsync();
+      gestures.service().applySettings(settings());
+      refreshMenus();
+    }));
+    reg(AppAction.of("view.sort.name", "Sort notes by name (A–Z)").category("View").run(() -> setSort("NAME")));
+    reg(AppAction.of("view.sort.nameDesc", "Sort notes by name (Z–A)").category("View").run(() -> setSort("NAME_DESC")));
+    reg(AppAction.of("view.sort.modified", "Sort notes by recently modified").category("View").run(() -> setSort("MODIFIED")));
+    reg(AppAction.of("view.palette", "Command palette").category("View").shortcut(Shortcuts.COMMAND_PALETTE).run(this::showPalette));
+    // ---- gestures
+    reg(AppAction.of("gestures.toggle", "Turn hand gestures on/off").category("Hands Free").shortcut(Shortcuts.TOGGLE_GESTURES)
+        .run(() -> gesturesToggleItem.setSelected(!gesturesToggleItem.isSelected())));
+    reg(AppAction.of("gestures.pause", "Pause/resume gesture control").category("Hands Free").shortcut(Shortcuts.PAUSE_GESTURES)
+        .run(() -> pauseItem.setSelected(!pauseItem.isSelected())));
+    reg(AppAction.of("gestures.setup", "Set up & practice gestures…").category("Hands Free").run(this::calibration));
+    reg(AppAction.of("app.settings", "Settings…").category("Hands Free").shortcut(Shortcuts.SETTINGS).run(this::openSettings));
+    reg(AppAction.of("gestures.diagnostics", "Diagnostics…").category("Hands Free").shortcut(Shortcuts.DIAGNOSTICS)
+        .run(() -> DiagnosticsWindow.show(stage, gestures.service())));
+    // ---- help
+    reg(AppAction.of("help.open", "Help").category("Help").shortcut(Shortcuts.HELP).run(this::showHelp));
+    reg(AppAction.of("help.shortcuts", "Keyboard shortcuts").category("Help").run(this::showShortcuts));
+    reg(AppAction.of("help.privacy", "Privacy").category("Help").run(this::showPrivacy));
+    reg(AppAction.of("help.about", "About Skrib").category("Help").run(this::showAbout));
+    reg(AppAction.of("app.exit", "Exit").category("App").run(this::exit));
+  }
+
+  private void reg(AppAction a) {
+    actions.register(a);
+  }
+
+  /** Run an action (used by menus/toolbar/palette/tests). */
+  public boolean run(String id, ActionRegistry.Source source) {
+    return actions.run(id, source);
+  }
+
+  public ActionRegistry actions() { return actions; }
+
+  public Workspace workspace() { return workspace; }
+
+  public GestureController gestures() { return gestures; }
+
+  // ================================================================== menus / toolbar / status
+  private MenuItem item(String id) {
+    AppAction a = actions.require(id);
+    MenuItem mi = new MenuItem(a.label());
+    mi.setMnemonicParsing(false);
+    mi.setUserData(a);
+    mi.setOnAction(e -> actions.run(id, ActionRegistry.Source.MENU));
+    menuRefreshers.add(() -> mi.setDisable(!a.isEnabled()));
+    return mi;
+  }
+
+  private void buildMenus() {
+    recentMenu = new Menu("Recent notes");
+    Menu file = new Menu("_File");
+    file.getItems().addAll(item("note.new"), item("folder.new"), item("note.quickSwitch"), new SeparatorMenuItem(), item("note.save"),
+        item("note.saveAll"));
+    CheckMenuItem autosave = new CheckMenuItem("Autosave");
+    autosave.setSelected(settings().autosave);
+    autosave.selectedProperty().addListener((o, a, b) -> {
+      settings().autosave = b;
+      context.saveSettingsAsync();
+    });
+    menuRefreshers.add(() -> autosave.setSelected(settings().autosave));
+    file.getItems().addAll(autosave, item("note.close"), item("note.rename"), item("note.delete"), item("folder.delete"), recentMenu,
+        new SeparatorMenuItem(), item("note.import"), item("note.export"), item("vault.exportMarkdown"), item("note.restoreBackup"),
+        new SeparatorMenuItem(), item("app.exit"));
+    file.setOnShowing(e -> rebuildRecentMenu());
+
+    Menu edit = new Menu("_Edit");
+    edit.getItems().addAll(item("edit.find"), item("view.palette"));
+
+    Menu vault = new Menu("_Vault");
+    vault.getItems().addAll(item("vault.open"), item("vault.create"), item("vault.close"), item("vault.refresh"));
+
+    Menu view = new Menu("V_iew");
+    Menu sort = new Menu("Sort notes");
+    ToggleGroup sg = new ToggleGroup();
+    sort.getItems().addAll(radio("view.sort.name", "Name (A–Z)", sg, () -> "NAME".equals(settings().sortMode)),
+        radio("view.sort.nameDesc", "Name (Z–A)", sg, () -> "NAME_DESC".equals(settings().sortMode)),
+        radio("view.sort.modified", "Recently modified", sg, () -> "MODIFIED".equals(settings().sortMode)));
+    Menu themeMenu = new Menu("Theme");
+    ToggleGroup tg = new ToggleGroup();
+    themeMenu.getItems().addAll(radio("view.theme.light", "Light", tg, () -> "light".equals(settings().theme)),
+        radio("view.theme.dark", "Dark", tg, () -> "dark".equals(settings().theme)),
+        radio("view.theme.system", "Follow Windows", tg, () -> "system".equals(settings().theme)));
+    CheckMenuItem reduced = new CheckMenuItem("Reduced motion");
+    reduced.setOnAction(e -> actions.run("view.reducedMotion", ActionRegistry.Source.MENU));
+    menuRefreshers.add(() -> reduced.setSelected(settings().reducedMotion));
+    view.getItems().addAll(item("view.toggleSidebar"), item("view.search"), item("view.palette"), new SeparatorMenuItem(),
+        item("view.zoomIn"), item("view.zoomOut"), item("view.zoomReset"), new SeparatorMenuItem(), sort, item("note.togglePin"),
+        themeMenu, reduced);
+
+    Menu hands = new Menu("_Hands Free");
+    gesturesToggleItem = new CheckMenuItem("Detect Hand Gestures");
+    gesturesToggleItem.selectedProperty().addListener((o, a, on) -> {
+      if (suppressGestureToggle) return;
+      if (on) enableGestures();
+      else disableGestures();
+    });
+    pauseItem = new CheckMenuItem("Pause gesture control");
+    pauseItem.selectedProperty().addListener((o, a, b) -> {
+      gestures.service().setPaused(b);
+      flash(b ? "Gesture control paused" : "Gesture control resumed");
+    });
+    profileMenu = new Menu("Gesture profile");
+    hands.getItems().addAll(gesturesToggleItem, pauseItem, profileMenu, new SeparatorMenuItem(), item("gestures.setup"),
+        item("app.settings"), item("gestures.diagnostics"));
+
+    Menu help = new Menu("_Help");
+    help.getItems().addAll(item("help.open"), item("help.shortcuts"), item("view.palette"), item("help.privacy"), item("help.about"));
+
+    menuBar.getMenus().addAll(file, edit, vault, view, hands, help);
+    for (Menu m : menuBar.getMenus()) m.setOnShowing(withRefresh(m.getOnShowing()));
+  }
+
+  private javafx.event.EventHandler<javafx.event.Event> withRefresh(javafx.event.EventHandler<javafx.event.Event> prev) {
+    return e -> {
+      if (prev != null) prev.handle(e);
+      refreshMenus();
+    };
+  }
+
+  private RadioMenuItem radio(String id, String label, ToggleGroup g, java.util.function.BooleanSupplier selected) {
+    RadioMenuItem r = new RadioMenuItem(label);
+    r.setToggleGroup(g);
+    r.setOnAction(e -> actions.run(id, ActionRegistry.Source.MENU));
+    menuRefreshers.add(() -> r.setSelected(selected.getAsBoolean()));
+    return r;
+  }
+
+  private void refreshMenus() {
+    menuRefreshers.forEach(Runnable::run);
+  }
+
+  private Node buildToolbar() {
+    HBox bar = new HBox();
+    bar.getStyleClass().add("app-toolbar");
+    bar.setAlignment(Pos.CENTER_LEFT);
+    bar.getChildren().addAll(
+        toolButton("note.new", "New note", Icons.PLUS),
+        toolButton("vault.open", "Open vault", Icons.FOLDER_OPEN),
+        toolButton("view.search", "Search", Icons.SEARCH),
+        toolButton("view.palette", "Commands", Icons.COMMAND));
+    graphButtonSlot = new HBox();
+    bar.getChildren().add(graphButtonSlot);
+    Region gap = new Region();
+    HBox.setHgrow(gap, Priority.ALWAYS);
+    gestureChip.getStyleClass().addAll("tool-button", "gesture-chip");
+    gestureChip.setGraphic(Icons.icon(Icons.HAND, 14));
+    gestureChip.setId("gestureChip");
+    gestureChip.setOnAction(e -> {
+      ContextMenu m = new ContextMenu();
+      MenuItem toggle = new MenuItem(gestures.service().isOn() ? "Turn gestures off" : "Turn gestures on");
+      toggle.setOnAction(x -> actions.run("gestures.toggle", ActionRegistry.Source.TOOLBAR));
+      MenuItem pause = new MenuItem(pauseItem.isSelected() ? "Resume gestures (F8)" : "Pause gestures (F8)");
+      pause.setOnAction(x -> actions.run("gestures.pause", ActionRegistry.Source.TOOLBAR));
+      pause.setDisable(!gestures.service().isOn());
+      MenuItem setup = new MenuItem("Set up & practice…");
+      setup.setOnAction(x -> actions.run("gestures.setup", ActionRegistry.Source.TOOLBAR));
+      MenuItem diag = new MenuItem("Diagnostics…");
+      diag.setOnAction(x -> actions.run("gestures.diagnostics", ActionRegistry.Source.TOOLBAR));
+      m.getItems().addAll(toggle, pause, setup, diag);
+      m.show(gestureChip, javafx.geometry.Side.BOTTOM, 0, 4);
+    });
+    bar.getChildren().addAll(gap, gestureChip, toolButton("help.open", "Help", Icons.HELP));
+    return bar;
+  }
+
+  private HBox graphButtonSlot;
+
+  /** Adds a toolbar button for an action registered later (e.g. the graph). */
+  public void addToolbarAction(String id, String text, String icon) {
+    graphButtonSlot.getChildren().add(toolButton(id, text, icon));
+  }
+
+  private Button toolButton(String id, String text, String icon) {
+    AppAction a = actions.require(id);
+    Button b = new Button(text, Icons.icon(icon, 15));
+    b.getStyleClass().add("tool-button");
+    b.setId("tb-" + id.replace('.', '-'));
+    String sc = a.shortcutId() == null ? "" : settings().shortcuts.getOrDefault(a.shortcutId(), "");
+    b.setTooltip(new Tooltip(a.label() + (sc.isBlank() ? "" : "  (" + sc.replace("Shortcut", "Ctrl") + ")")));
+    b.setAccessibleText(a.label());
+    b.setOnAction(e -> actions.run(id, ActionRegistry.Source.TOOLBAR));
+    b.setFocusTraversable(true);
+    return b;
+  }
+
+  private Node buildStatusBar() {
+    HBox bar = new HBox();
+    bar.getStyleClass().add("status-bar");
+    bar.setAlignment(Pos.CENTER_LEFT);
+    saveStatus.setId("saveStatus");
+    wordCount.setId("wordCount");
+    feedback.getStyleClass().add("gesture-feedback");
+    feedback.setId("feedback");
+    gestureStatus.setId("gestureStatus");
+    contextLabel.setId("gestureContext");
+    cameraLabel.setId("cameraLabel");
+    cameraLabel.getStyleClass().add("camera-off");
+    Region gap = new Region();
+    HBox.setHgrow(gap, Priority.ALWAYS);
+    bar.getChildren().addAll(wordCount, saveStatus, feedback, gap, contextLabel, gestureStatus, cameraLabel);
+    return bar;
+  }
+
+  private void buildEmptyState() {
+    emptyState.getStyleClass().add("empty-state");
+    Label title = new Label("No note open");
+    title.getStyleClass().add("title");
+    Label hint = new Label("Open a note from the sidebar, or press Ctrl+P to find one by name.");
+    hint.getStyleClass().add("muted");
+    hint.setWrapText(true);
+    Button newNote = new Button("New note", Icons.icon(Icons.PLUS, 14));
+    newNote.setOnAction(e -> actions.run("note.new", ActionRegistry.Source.TOOLBAR));
+    Button openVault = new Button("Open vault", Icons.icon(Icons.FOLDER_OPEN, 14));
+    openVault.setOnAction(e -> actions.run("vault.open", ActionRegistry.Source.TOOLBAR));
+    Button help = new Button("Help", Icons.icon(Icons.HELP, 14));
+    help.setOnAction(e -> actions.run("help.open", ActionRegistry.Source.TOOLBAR));
+    HBox buttons = new HBox(8, newNote, openVault, help);
+    buttons.setAlignment(Pos.CENTER);
+    emptyState.getChildren().addAll(title, hint, buttons);
+    emptyState.setId("emptyState");
+  }
+
+  private void updateEmptyState() {
+    boolean none = tabs.getTabs().isEmpty();
+    emptyState.setVisible(none);
+    emptyState.setManaged(none);
+    tabs.setVisible(!none);
+    if (none) {
+      wordCount.setText("");
+      setSaveStatus("", "save-ok");
+    }
+    updateTitle();
+  }
+
+  private void setSaveStatus(String text, String style) {
+    saveStatus.setText(text);
+    saveStatus.getStyleClass().removeAll("save-ok", "save-dirty", "save-progress", "save-error");
+    saveStatus.getStyleClass().add(style);
+  }
+
+  private void flash(String text) {
+    feedback.setText(text);
+    feedbackTimer.playFromStart();
+  }
+
+  // ================================================================== shortcuts
+  private void applyShortcuts() {
+    keymap.clear();
+    for (AppAction a : actions.all()) {
+      if (a.shortcutId() == null) continue;
+      String combo = settings().shortcuts.get(a.shortcutId());
+      if (combo == null || combo.isBlank()) continue;
+      try {
+        keymap.put(KeyCombination.valueOf(combo), a.id());
+      } catch (RuntimeException e) {
+        LOG.warning("invalid shortcut ignored for " + a.id());
+      }
+    }
+    // show accelerators in menus (display only; the scene filter handles the keys)
+    for (Menu m : menuBar.getMenus()) setAccelerators(m.getItems());
+  }
+
+  private void setAccelerators(List<MenuItem> items) {
+    for (MenuItem mi : items) {
+      if (mi instanceof Menu sub) setAccelerators(sub.getItems());
+      if (mi.getUserData() instanceof AppAction a && a.shortcutId() != null) {
+        String combo = settings().shortcuts.get(a.shortcutId());
+        try {
+          mi.setAccelerator(combo == null || combo.isBlank() ? null : KeyCombination.valueOf(combo));
+        } catch (RuntimeException e) {
+          mi.setAccelerator(null);
+        }
+      }
+    }
+    if (gesturesToggleItem != null) gesturesToggleItem.setAccelerator(accel(Shortcuts.TOGGLE_GESTURES));
+    if (pauseItem != null) pauseItem.setAccelerator(accel(Shortcuts.PAUSE_GESTURES));
+  }
+
+  private KeyCombination accel(String shortcutId) {
+    try {
+      String c = settings().shortcuts.get(shortcutId);
+      return c == null || c.isBlank() ? null : KeyCombination.valueOf(c);
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** Scene filter: runs before the editor so shortcuts work while typing. */
+  private void onShortcut(KeyEvent e) {
+    for (Map.Entry<KeyCombination, String> s : keymap.entrySet()) {
+      if (s.getKey().match(e)) {
+        e.consume();
+        actions.run(s.getValue(), ActionRegistry.Source.SHORTCUT);
+        return;
+      }
+    }
+  }
+
+  // ================================================================== session
+  private void restoreSession() {
+    restoring = true;
+    Settings s = settings();
+    for (String p : s.openVaults) {
+      Settings.VaultEntry entry = entry(p);
+      Workspace.OpenResult r = workspace.restore(Paths.get(p), entry != null ? entry.name : null);
+      if (r instanceof Workspace.Overlaps o) LOG.warning("skipped overlapping vault from session (inside/contains " + o.other().name() + ")");
+    }
+    if (s.activeVault != null) workspace.byPath(Paths.get(s.activeVault)).filter(v -> v.status().usable()).ifPresent(workspace::setActive);
+    refreshVaultList();
+    workspace.vaults().forEach(v -> {
+      if (v.status().usable()) scanVault(v, null);
+    });
+    workspace.active().ifPresentOrElse(this::showVault, () -> sidebar.setVaults(workspace.vaults(), null));
+    // tabs
+    List<Settings.TabEntry> saved = new ArrayList<>(s.openTabs);
+    int active = s.activeTab;
+    List<String> skipped = new ArrayList<>();
+    List<CompletableFuture<NoteTab>> opening = new ArrayList<>();
+    for (Settings.TabEntry t : saved) {
+      Optional<Workspace.Vault> v = workspace.byPath(Paths.get(t.vault));
+      if (v.isEmpty() || !v.get().status().usable()) {
+        skipped.add(t.note);
+        continue;
+      }
+      Path file = v.get().root().resolve(t.note);
+      if (!Files.isRegularFile(file) || !NoteFiles.isNote(file)) {
+        skipped.add(t.note);
+        continue;
+      }
+      opening.add(openTab(v.get(), Workspace.canonical(file), false));
+    }
+    CompletableFuture.allOf(opening.toArray(CompletableFuture[]::new)).whenComplete((x, err) -> Platform.runLater(() -> {
+      restoring = false;
+      if (active >= 0 && active < tabs.getTabs().size()) tabs.getSelectionModel().select(active);
+      if (!skipped.isEmpty()) flash("Not restored (missing): " + String.join(", ", skipped));
+      persistSession();
+    }));
+    if (opening.isEmpty()) restoring = false;
+  }
+
+  private Settings.VaultEntry entry(String path) {
+    String key = Workspace.key(Workspace.canonical(Paths.get(path)));
+    for (Settings.VaultEntry e : settings().vaults) {
+      if (Workspace.key(Workspace.canonical(Paths.get(e.path))).equals(key)) return e;
+    }
+    return null;
+  }
+
+  private Settings.VaultEntry entry(Workspace.Vault v) {
+    Settings.VaultEntry e = entry(v.root().toString());
+    if (e == null) {
+      e = new Settings.VaultEntry(v.root().toString());
+      settings().vaults.add(e);
+    }
+    return e;
+  }
+
+  /** Write workspace + tabs into settings (async save). */
+  private void persistSession() {
+    if (restoring) return;
+    Settings s = settings();
+    s.openVaults = new ArrayList<>();
+    for (Workspace.Vault v : workspace.vaults()) {
+      s.openVaults.add(v.root().toString());
+      Settings.VaultEntry e = entry(v);
+      e.name = v.hasCustomName() ? v.name() : null;
+    }
+    s.activeVault = workspace.active().map(v -> v.root().toString()).orElse(null);
+    s.vaultPath = s.activeVault; // schema-1 compatibility
+    s.openTabs = new ArrayList<>();
+    for (Tab t : tabs.getTabs()) {
+      NoteTab nt = (NoteTab) t;
+      s.openTabs.add(new Settings.TabEntry(nt.vault().root().toString(), nt.relPath()));
+    }
+    s.activeTab = tabs.getSelectionModel().getSelectedIndex();
+    s.searchScope = sidebar.searchAllVaults() ? "all" : "vault";
+    context.saveSettingsAsync();
+  }
+
+  // ================================================================== vaults
+  private boolean hasUsableVault() {
+    return workspace.active().map(v -> v.status().usable()).orElse(false);
+  }
+
+  private String vaultColor(Workspace.Vault v) {
+    int i = workspace.vaults().indexOf(v);
+    return VAULT_COLORS[Math.floorMod(i < 0 ? v.key().hashCode() : i, VAULT_COLORS.length)];
+  }
+
+  private void openVaultDialog() {
+    DirectoryChooser dc = new DirectoryChooser();
+    dc.setTitle("Open a folder as a vault");
+    File initial = workspace.active().map(v -> v.root().getParent()).map(Path::toFile).orElse(new File(System.getProperty("user.home")));
+    if (initial != null && initial.isDirectory()) dc.setInitialDirectory(initial);
+    File chosen = dc.showDialog(stage);
+    if (chosen != null) openVault(chosen.toPath());
+  }
+
+  /** Open (or switch to) a vault. Returns the vault if it is open afterwards. */
+  public Optional<Workspace.Vault> openVault(Path folder) {
+    Workspace.OpenResult r = workspace.open(folder, null);
+    switch (r) {
+      case Workspace.Opened o -> {
+        Workspace.Vault v = o.vault();
+        entry(v);
+        workspace.setActive(v);
+        refreshVaultList();
+        showVault(v);
+        scanVault(v, null);
+        persistSession();
+        flash("Opened vault " + v.name());
+        return Optional.of(v);
+      }
+      case Workspace.AlreadyOpen a -> {
+        workspace.setActive(a.vault());
+        refreshVaultList();
+        showVault(a.vault());
+        flash(a.vault().name() + " is already open");
+        return Optional.of(a.vault());
+      }
+      case Workspace.Overlaps ov -> {
+        Dialogs.error(stage, "Overlapping vaults", ov.nestedInExisting()
+            ? "This folder is inside the open vault \"" + ov.other().name() + "\" (" + ov.other().root() + ").\n\n"
+                + "Its notes are already part of that vault. Open the outer vault's folder, or close it first."
+            : "This folder contains the open vault \"" + ov.other().name() + "\" (" + ov.other().root() + ").\n\n"
+                + "Close that vault first, so no note belongs to two vaults.");
+        return Optional.empty();
+      }
+      case Workspace.Unavailable u -> {
+        Dialogs.error(stage, "Cannot open vault", u.path() + "\n\n" + u.status().label + ".");
+        return Optional.empty();
+      }
+    }
+  }
+
+  private void createVault() {
+    DirectoryChooser dc = new DirectoryChooser();
+    dc.setTitle("Choose where to create the new vault folder");
+    File parent = dc.showDialog(stage);
+    if (parent == null) return;
+    Optional<String> name = Dialogs.text(stage, "New vault", "Name of the new vault folder (in \"" + parent.getName() + "\"):", "My Vault");
+    if (name.isEmpty()) return;
+    Optional<String> problem = NoteFiles.validateName(name.get());
+    if (problem.isPresent()) {
+      Dialogs.error(stage, "Invalid name", problem.get());
+      return;
+    }
+    Path dir = parent.toPath().resolve(name.get().trim());
+    ioThen(() -> Files.createDirectory(dir), created -> openVault(created), "The vault folder could not be created (it may already exist).");
+  }
+
+  /** Close a vault: resolves unsaved tabs first; never touches the folder. */
+  public boolean closeVault(Workspace.Vault v) {
+    List<NoteTab> mine = tabsOf(v);
+    if (!resolveUnsaved(mine, "Close vault \"" + v.name() + "\"")) return false;
+    for (NoteTab t : mine) removeTab(t);
+    Settings.VaultEntry e = entry(v);
+    e.expanded = new ArrayList<>(v == sidebar.shownVault() ? sidebar.expandedFolders() : new HashSet<>(e.expanded));
+    vaultStates.remove(v.key());
+    Optional<Workspace.Vault> next = workspace.close(v);
+    refreshVaultList();
+    next.ifPresentOrElse(this::showVault, () -> sidebar.setVaults(workspace.vaults(), null));
+    persistSession();
+    flash("Closed vault " + v.name() + " (folder kept)");
+    return true;
+  }
+
+  private void refreshVaultList() {
+    sidebar.setVaults(workspace.vaults(), workspace.active().orElse(null));
+  }
+
+  private void refreshVaultStatus() {
+    List<Workspace.Vault> changed = workspace.refreshStatus();
+    if (changed.isEmpty()) return;
+    refreshVaultList();
+    for (Workspace.Vault v : changed) {
+      if (v == sidebar.shownVault()) showVault(v);
+      if (!v.status().usable()) flash("Vault " + v.name() + ": " + v.status().label);
+      else scanVault(v, null);
+    }
+  }
+
+  /** Show a vault in the sidebar (cached scan if available). */
+  private void showVault(Workspace.Vault v) {
+    if (sidebar.shownVault() != null && sidebar.shownVault() != v && workspace.vaults().contains(sidebar.shownVault())) {
+      entry(sidebar.shownVault()).expanded = new ArrayList<>(sidebar.expandedFolders());
+    }
+    if (!v.status().usable()) {
+      sidebar.showUnavailable(v);
+      return;
+    }
+    VaultState st = vaultStates.get(v.key());
+    if (st != null && st.root != null) {
+      Path sel = currentTab() != null && currentTab().vault() == v ? currentTab().file() : null;
+      sidebar.showTree(v, st.root, new HashSet<>(entry(v).expanded), sel);
+    }
+    if (sidebar.isSearching()) searchDebounce.playFromStart();
+  }
+
+  private void scanVault(Workspace.Vault v, Path select) {
+    VaultState st = vaultStates.computeIfAbsent(v.key(), k -> new VaultState());
+    int gen = ++st.generation;
+    NoteIndex.Sort sort = NoteIndex.Sort.valueOf(settings().sortMode);
+    Set<Path> pinned = new HashSet<>();
+    settings().pinnedNotes.forEach(p -> pinned.add(Paths.get(p)));
+    Path root = v.root();
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        return NoteIndex.scan(root, sort, pinned);
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }, io()).whenComplete((node, err) -> Platform.runLater(() -> {
+      if (!workspace.vaults().contains(v) || st != vaultStates.get(v.key()) || gen != st.generation) return; // stale
+      if (err != null) {
+        LOG.warning("vault scan failed: " + err.getClass().getSimpleName());
+        refreshVaultStatus();
+        return;
+      }
+      st.root = node;
+      st.notes = NoteIndex.flattenNotes(node);
+      if (workspace.active().orElse(null) == v) {
+        Path sel = select != null ? select : (currentTab() != null && currentTab().vault() == v ? currentTab().file() : null);
+        sidebar.showTree(v, node, new HashSet<>(entry(v).expanded), sel);
+      }
+    }));
+  }
+
+  // VaultSidebar.Listener ---------------------------------------------
+  @Override public void vaultSelected(Workspace.Vault v) {
+    workspace.setActive(v);
+    showVault(v);
+    if (v.status().usable() && vaultStates.get(v.key()) == null) scanVault(v, null);
+    persistSession();
+  }
+
+  @Override public void vaultMenu(Workspace.Vault v, String command) {
+    switch (command) {
+      case "close" -> closeVault(v);
+      case "rename" -> Dialogs.text(stage, "Rename vault", "Display name for " + v.root() + " (the folder is not renamed):", v.name())
+          .ifPresent(n -> {
+            v.rename(n);
+            refreshVaultList();
+            forEachTab(NoteTab::refreshLabels);
+            persistSession();
+          });
+      case "reveal" -> reveal(v.root());
+      case "locate" -> {
+        DirectoryChooser dc = new DirectoryChooser();
+        dc.setTitle("Locate the folder of vault \"" + v.name() + "\"");
+        File f = dc.showDialog(stage);
+        if (f == null) return;
+        String oldPath = v.root().toString();
+        Workspace.OpenResult r = workspace.relocate(v, f.toPath());
+        if (r instanceof Workspace.Opened) {
+          Settings.VaultEntry e = entry(oldPath);
+          if (e != null) e.path = v.root().toString();
+          refreshVaultList();
+          workspace.setActive(v);
+          scanVault(v, null);
+          showVault(v);
+          persistSession();
+        } else {
+          Dialogs.error(stage, "Cannot use this folder", describe(r));
+        }
+      }
+      default -> { }
+    }
+  }
+
+  private static String describe(Workspace.OpenResult r) {
+    return switch (r) {
+      case Workspace.AlreadyOpen a -> "That folder is already open as \"" + a.vault().name() + "\".";
+      case Workspace.Overlaps o -> "That folder overlaps the open vault \"" + o.other().name() + "\".";
+      case Workspace.Unavailable u -> u.status().label + ".";
+      case Workspace.Opened o -> "";
+    };
+  }
+
+  @Override public void openVaultRequested() { openVaultDialog(); }
+
+  @Override public void noteActivated(Path note, boolean newTab) {
+    openNote(note);
+  }
+
+  @Override public void treeExpansionChanged(Workspace.Vault v) {
+    entry(v).expanded = new ArrayList<>(sidebar.expandedFolders());
+  }
+
+  @Override public void treeContextMenu(Path item, ContextMenu menu) {
+    menu.getItems().clear();
+    menu.getItems().addAll(item("note.new"), item("folder.new"));
+    if (item != null && !Files.isDirectory(item)) menu.getItems().addAll(item("note.rename"), item("note.togglePin"), item("note.delete"));
+    if (item != null && Files.isDirectory(item)) menu.getItems().add(item("folder.delete"));
+    menu.getItems().forEach(mi -> {
+      if (mi.getUserData() instanceof AppAction a) mi.setDisable(!a.isEnabled());
+    });
+  }
+
+  // ================================================================== tabs
+  public NoteTab currentTab() {
+    return (NoteTab) tabs.getSelectionModel().getSelectedItem();
+  }
+
+  private List<NoteTab> tabsOf(Workspace.Vault v) {
+    List<NoteTab> out = new ArrayList<>();
+    for (Tab t : tabs.getTabs()) {
+      if (((NoteTab) t).vault() == v) out.add((NoteTab) t);
+    }
+    return out;
+  }
+
+  private void forEachTab(Consumer<NoteTab> c) {
+    for (Tab t : new ArrayList<>(tabs.getTabs())) c.accept((NoteTab) t);
+  }
+
+  private Optional<NoteTab> tabFor(Path canonicalFile) {
+    for (Tab t : tabs.getTabs()) {
+      if (((NoteTab) t).isFor(canonicalFile)) return Optional.of((NoteTab) t);
+    }
+    return Optional.empty();
+  }
+
+  /** Open a note (in a new tab, or focus its existing tab). */
+  public void openNote(Path note) {
+    if (!NoteFiles.isNote(note)) {
+      Dialogs.error(stage, "Unsupported file type", "Skrib opens .html, .htm and .txt files:\n" + note.getFileName());
+      return;
+    }
+    Path file = Workspace.canonical(note);
+    Optional<NoteTab> existing = tabFor(file);
+    if (existing.isPresent()) {
+      tabs.getSelectionModel().select(existing.get());
+      return;
+    }
+    Optional<Workspace.Vault> v = workspace.vaultFor(file);
+    if (v.isEmpty()) {
+      Dialogs.error(stage, "Not in an open vault", "This note is not inside an open vault:\n" + file);
+      return;
+    }
+    openTab(v.get(), file, true);
+  }
+
+  private CompletableFuture<NoteTab> openTab(Workspace.Vault v, Path file, boolean select) {
+    CompletableFuture<NoteTab> done = new CompletableFuture<>();
+    ioThen(() -> new Object[] {context.notes().read(file), NoteTab.DiskStamp.of(file)}, r -> {
+      Optional<NoteTab> raced = tabFor(file);
+      if (raced.isPresent()) {
+        if (select) tabs.getSelectionModel().select(raced.get());
+        done.complete(raced.get());
+        return;
+      }
+      NoteTab tab = createTab(v, file);
+      tab.setStamp((NoteTab.DiskStamp) r[1]);
+      tab.editor().load((String) r[0], isPlainText(file), file, v.root());
+      int idx = tabs.getSelectionModel().getSelectedIndex();
+      tabs.getTabs().add(idx < 0 ? tabs.getTabs().size() : idx + 1, tab);
+      if (select || tabs.getTabs().size() == 1) tabs.getSelectionModel().select(tab);
+      rememberRecent(file);
+      done.complete(tab);
+    }, "Could not open the note.", () -> done.complete(null));
+    return done;
+  }
+
+  private static boolean isPlainText(Path file) {
+    return file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".txt");
+  }
+
+  private NoteTab createTab(Workspace.Vault v, Path file) {
+    NoteTab tab = new NoteTab(v, file, EditorFactory.create(editorHost()), vaultColor(v));
+    tab.editor().setDark(theme.isDark());
+    tab.editor().setZoom(settings().zoom);
+    tab.editor().dirtyProperty().addListener((o, a, dirty) -> {
+      if (tab == currentTab()) {
+        setSaveStatus(dirty ? "Unsaved changes" : tab.saveStatus(), dirty ? "save-dirty" : "save-ok");
+        updateTitle();
+      }
+    });
+    tab.editor().wordCountProperty().addListener((o, a, n) -> {
+      if (tab == currentTab()) showWordCount(n.intValue());
+    });
+    tab.setOnCloseRequest(e -> {
+      e.consume();
+      closeTab(tab);
+    });
+    return tab;
+  }
+
+  private skrib.ui.main.EditorFactory.Host editorHost() {
+    return new skrib.ui.main.EditorFactory.Host() {
+      @Override public Stage stage() { return stage; }
+    };
+  }
+
+  private void onTabSelected(NoteTab t) {
+    if (t == null) {
+      updateEmptyState();
+      return;
+    }
+    if (t.vault() != workspace.active().orElse(null) && workspace.vaults().contains(t.vault())) {
+      workspace.setActive(t.vault());
+      refreshVaultList();
+      showVault(t.vault());
+    }
+    sidebar.select(t.file());
+    showWordCount(t.editor().wordCountProperty().get());
+    setSaveStatus(t.isDirty() ? "Unsaved changes" : t.saveStatus(), t.isDirty() ? "save-dirty" : "save-ok");
+    updateTitle();
+    gestures.contextChanged();
+    if (!restoring) persistSession();
+  }
+
+  private void showWordCount(int n) {
+    wordCount.setText(n == 1 ? "1 word" : n + " words");
+  }
+
+  private void cycleTab(int d) {
+    int n = tabs.getTabs().size();
+    if (n == 0) return;
+    int i = tabs.getSelectionModel().getSelectedIndex();
+    tabs.getSelectionModel().select(Math.floorMod(i + d, n));
+  }
+
+  /** Close a tab, resolving unsaved changes first. Returns false if cancelled. */
+  public boolean closeTab(NoteTab t) {
+    if (t == null) return true;
+    if (!resolveUnsaved(List.of(t), "Close \"" + t.title() + "\"")) return false;
+    removeTab(t);
+    return true;
+  }
+
+  private void removeTab(NoteTab t) {
+    t.editor().dispose();
+    tabs.getTabs().remove(t);
+  }
+
+  /**
+   * Resolve unsaved edits in {@code dirtyCandidates}: with autosave they are saved; otherwise the
+   * user chooses Save / Don't save / Cancel (one prompt for several notes). Returns false on cancel.
+   */
+  private boolean resolveUnsaved(List<NoteTab> dirtyCandidates, String what) {
+    List<NoteTab> dirty = dirtyCandidates.stream().filter(NoteTab::isDirty).toList();
+    if (dirty.isEmpty()) return true;
+    if (settings().autosave) {
+      dirty.forEach(t -> saveTab(t, false));
+      return true;
+    }
+    Optional<ButtonType> c;
+    if (dirty.size() == 1) {
+      c = Dialogs.unsavedChanges(stage, dirty.get(0).vault().name() + " › " + dirty.get(0).title());
+    } else {
+      StringBuilder sb = new StringBuilder(what + ": " + dirty.size() + " notes have unsaved changes:\n");
+      dirty.stream().limit(12).forEach(t -> sb.append("\n • ").append(t.vault().name()).append(" › ").append(t.title()));
+      ButtonType saveAll = new ButtonType("Save all", ButtonBar.ButtonData.YES);
+      ButtonType discard = new ButtonType("Don't save", ButtonBar.ButtonData.NO);
+      javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION, sb.toString(),
+          saveAll, discard, ButtonType.CANCEL);
+      a.initOwner(stage);
+      a.setTitle("Unsaved changes");
+      a.setHeaderText(null);
+      c = a.showAndWait().filter(b -> b != ButtonType.CANCEL).map(b -> b == saveAll ? Dialogs.SAVE : Dialogs.DISCARD);
+    }
+    if (c.isEmpty()) return false;
+    if (c.get() == Dialogs.SAVE) dirty.forEach(t -> saveTab(t, true));
+    return true;
+  }
+
+  private boolean anyDirty() {
+    return tabs.getTabs().stream().anyMatch(t -> ((NoteTab) t).isDirty());
+  }
+
+  private void saveAll() {
+    forEachTab(t -> {
+      if (t.isDirty()) saveTab(t, true);
+    });
+  }
+
+  // ================================================================== saving
+  private enum SaveOutcome { SAVED, CONFLICT, MISSING_FOLDER }
+
+  /**
+   * Snapshot the editor on the FX thread, write on the I/O thread. If the file changed on disk
+   * since Skrib last read/wrote it, nothing is written and the user resolves the conflict - an
+   * external edit is never silently overwritten.
+   */
+  public CompletableFuture<Boolean> saveTab(NoteTab t, boolean manual) {
+    return saveTab(t, manual, false);
+  }
+
+  private CompletableFuture<Boolean> saveTab(NoteTab t, boolean manual, boolean overwriteExternal) {
+    CompletableFuture<Boolean> result = new CompletableFuture<>();
+    if (t == null) {
+      result.complete(false);
+      return result;
+    }
+    if (t.editor().isReadOnly()) {
+      if (manual) Dialogs.info(stage, "Read-only note", t.editor().bannerProperty().get());
+      result.complete(false);
+      return result;
+    }
+    String content = t.editor().getContent();
+    long version = t.editor().version();
+    Path file = t.file();
+    Path vaultRoot = t.vault().root();
+    NoteTab.DiskStamp known = t.stamp();
+    t.saving = true;
+    if (t == currentTab()) setSaveStatus("Saving…", "save-progress");
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        NoteTab.DiskStamp now = NoteTab.DiskStamp.of(file);
+        if (!overwriteExternal && known != null && now != null && !now.equals(known)) return new Object[] {SaveOutcome.CONFLICT, now};
+        if (!Files.isDirectory(file.getParent())) return new Object[] {SaveOutcome.MISSING_FOLDER, null};
+        if (overwriteExternal) context.notes().backups().backupIfDue(vaultRoot, file, true);
+        context.notes().write(vaultRoot, file, content);
+        return new Object[] {SaveOutcome.SAVED, NoteTab.DiskStamp.of(file)};
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }, io()).whenComplete((r, err) -> Platform.runLater(() -> {
+      t.saving = false;
+      if (err != null) {
+        Throwable cause = err.getCause() != null ? err.getCause() : err;
+        LOG.warning("save failed: " + cause.getClass().getSimpleName());
+        t.setSaveStatus("Save failed");
+        if (t == currentTab()) setSaveStatus("Save failed — your text is still in the editor", "save-error");
+        Dialogs.error(stage, "Save error", "Could not save \"" + t.title() + "\": " + cause.getMessage()
+            + "\n\nYour changes are still in the editor. Try again or use File › Export.");
+        result.complete(false);
+        return;
+      }
+      SaveOutcome outcome = (SaveOutcome) r[0];
+      switch (outcome) {
+        case SAVED -> {
+          t.setStamp((NoteTab.DiskStamp) r[1]);
+          t.externallyChanged = false;
+          t.editor().markSaved(version);
+          t.setSaveStatus("Saved " + LocalTime.now().format(TIME));
+          if (t == currentTab()) {
+            boolean still = t.isDirty();
+            setSaveStatus(still ? "Unsaved changes" : t.saveStatus(), still ? "save-dirty" : "save-ok");
+          }
+          updateTitle();
+          LOG.info("note saved (" + content.length() + " chars, " + (manual ? "manual" : "auto") + ")");
+          result.complete(true);
+        }
+        case CONFLICT -> resolveConflict(t, manual).thenAccept(result::complete);
+        case MISSING_FOLDER -> {
+          Dialogs.error(stage, "Cannot save", "The folder of \"" + t.title() + "\" no longer exists:\n" + file.getParent()
+              + "\n\nYour text is still in the editor. Use File › Export to save it elsewhere.");
+          result.complete(false);
+        }
+      }
+    }));
+    return result;
+  }
+
+  /** The file changed on disk while the tab had unsaved edits: ask, never silently overwrite. */
+  private CompletableFuture<Boolean> resolveConflict(NoteTab t, boolean manual) {
+    ButtonType keepMine = new ButtonType("Keep my version", ButtonBar.ButtonData.YES);
+    ButtonType loadDisk = new ButtonType("Load the version on disk", ButtonBar.ButtonData.NO);
+    javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING,
+        "\"" + t.title() + "\" was changed by another program after Skrib opened it.\n\n"
+            + "• Keep my version: saves your edits; the version on disk is kept as a backup.\n"
+            + "• Load the version on disk: replaces the editor content; your edits are kept as a backup.\n\n"
+            + "Backups: File › Restore current note from backup…",
+        keepMine, loadDisk, ButtonType.CANCEL);
+    a.initOwner(stage);
+    a.setTitle("Note changed on disk");
+    a.setHeaderText(null);
+    Optional<ButtonType> c = a.showAndWait();
+    if (c.isEmpty() || c.get() == ButtonType.CANCEL) {
+      t.externallyChanged = true;
+      if (t == currentTab()) setSaveStatus("Not saved — changed on disk", "save-error");
+      return CompletableFuture.completedFuture(false);
+    }
+    if (c.get() == keepMine) return saveTab(t, manual, true);
+    String mine = t.editor().getContent();
+    CompletableFuture<Boolean> f = new CompletableFuture<>();
+    ioThen(() -> {
+      context.notes().backups().backupContent(t.vault().root(), t.file(), mine);
+      return new Object[] {context.notes().read(t.file()), NoteTab.DiskStamp.of(t.file())};
+    }, r -> {
+      t.editor().load((String) r[0], isPlainText(t.file()), t.file(), t.vault().root());
+      t.setStamp((NoteTab.DiskStamp) r[1]);
+      t.externallyChanged = false;
+      t.setSaveStatus("Reloaded from disk (your edits are in the backups)");
+      if (t == currentTab()) setSaveStatus(t.saveStatus(), "save-ok");
+      f.complete(false);
+    }, "Could not reload the note.", () -> f.complete(false));
+    return f;
+  }
+
+  private final Map<NoteTab, long[]> autosaveState = new HashMap<>();
+
+  /** Autosave after the user stops typing for autosaveDelayMs (checked every 400 ms). */
+  private void autosaveTick() {
+    long now = System.currentTimeMillis();
+    autosaveState.keySet().removeIf(t -> !tabs.getTabs().contains(t));
+    for (Tab tt : tabs.getTabs()) {
+      NoteTab t = (NoteTab) tt;
+      long[] s = autosaveState.computeIfAbsent(t, k -> new long[] {k.editor().version(), now});
+      long v = t.editor().version();
+      if (v != s[0]) {
+        s[0] = v;
+        s[1] = now;
+        continue;
+      }
+      if (settings().autosave && t.isDirty() && !t.saving && !t.externallyChanged && now - s[1] >= settings().autosaveDelayMs) {
+        s[1] = now + 3_600_000L; // don't retry every tick if it fails
+        saveTab(t, false).thenAccept(ok -> s[1] = System.currentTimeMillis());
+      }
+    }
+  }
+
+  /** On window focus: reload unchanged tabs whose file changed on disk; flag dirty ones. */
+  private void checkExternalChanges() {
+    List<NoteTab> snapshot = new ArrayList<>();
+    forEachTab(snapshot::add);
+    if (snapshot.isEmpty()) return;
+    CompletableFuture.supplyAsync(() -> {
+      Map<NoteTab, NoteTab.DiskStamp> now = new HashMap<>();
+      for (NoteTab t : snapshot) now.put(t, NoteTab.DiskStamp.of(t.file()));
+      return now;
+    }, io()).thenAccept(now -> Platform.runLater(() -> {
+      for (var e : now.entrySet()) {
+        NoteTab t = e.getKey();
+        if (!tabs.getTabs().contains(t) || t.saving) continue;
+        NoteTab.DiskStamp d = e.getValue();
+        if (d == null) {
+          t.setSaveStatus("File was deleted or moved outside Skrib — saving will recreate it");
+          if (t == currentTab()) setSaveStatus(t.saveStatus(), "save-error");
+          continue;
+        }
+        if (d.equals(t.stamp())) continue;
+        if (t.isDirty()) {
+          t.externallyChanged = true;
+          t.setSaveStatus("Changed on disk — you will be asked when saving");
+          if (t == currentTab()) setSaveStatus(t.saveStatus(), "save-error");
+        } else {
+          ioThen(() -> new Object[] {context.notes().read(t.file()), NoteTab.DiskStamp.of(t.file())}, r -> {
+            if (t.isDirty()) return;
+            t.editor().load((String) r[0], isPlainText(t.file()), t.file(), t.vault().root());
+            t.setStamp((NoteTab.DiskStamp) r[1]);
+            t.setSaveStatus("Reloaded (changed on disk)");
+            if (t == currentTab()) setSaveStatus(t.saveStatus(), "save-ok");
+          }, "Could not reload the note.", null);
+        }
+      }
+    }));
+  }
+
+  // ================================================================== note operations
+  private Path selectedNoteInTree() {
+    Path p = sidebar.selectedPath();
+    return p != null && !Files.isDirectory(p) ? p : null;
+  }
+
+  private Path selectedFolderInTree() {
+    Path p = sidebar.selectedPath();
+    return p != null && Files.isDirectory(p) ? p : null;
+  }
+
+  private Path selectedOrCurrentNote() {
+    Node f = stage.getScene() == null ? null : stage.getScene().getFocusOwner();
+    if (f != null && isInside(f, TreeView.class) && selectedNoteInTree() != null) return selectedNoteInTree();
+    return currentTab() != null ? currentTab().file() : selectedNoteInTree();
+  }
+
+  /** Target folder for new notes: selected tree folder / folder of the selected note / vault root. */
+  private Path targetFolder() {
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (v == null) return null;
+    Path p = sidebar.selectedPath();
+    if (p != null && workspace.vaultFor(p).orElse(null) == v) return Files.isDirectory(p) ? p : p.getParent();
+    if (currentTab() != null && currentTab().vault() == v) return currentTab().file().getParent();
+    return v.root();
+  }
+
+  private void newNote() {
+    Path dir = targetFolder();
+    if (dir == null) return;
+    promptNewNote(workspace.active().get(), dir, null);
+  }
+
+  /** Suggest a free default title, validate, create without ever overwriting. */
+  private void promptNewNote(Workspace.Vault v, Path dir, String notice) {
+    String suggestion = NoteFiles.suggestTitle(dir, NoteFiles.DEFAULT_TITLE);
+    while (true) {
+      String prompt = (notice == null ? "" : notice + "\n\n") + "Name of the new note (in " + v.name()
+          + (dir.equals(v.root()) ? "" : " › " + v.root().relativize(dir).toString().replace('\\', '/')) + "):";
+      Optional<String> name = Dialogs.text(stage, "New note", prompt, suggestion);
+      if (name.isEmpty()) return;
+      notice = null;
+      Optional<String> problem = NoteFiles.validateName(name.get());
+      if (problem.isPresent()) {
+        Dialogs.error(stage, "Invalid name", problem.get());
+        continue;
+      }
+      String fileName = NoteFiles.withNoteExtension(name.get());
+      if (!NoteFiles.isInside(v.root(), dir.resolve(fileName))) {
+        Dialogs.error(stage, "Invalid name", "The note must be inside the vault.");
+        continue;
+      }
+      if (NoteFiles.isTitleTaken(dir, NoteFiles.title(fileName))) {
+        Dialogs.error(stage, "Name already used", "A note or file named \"" + NoteFiles.title(fileName)
+            + "\" already exists in this folder. Please choose a different name.");
+        suggestion = NoteFiles.suggestTitle(dir, NoteFiles.title(fileName));
+        continue;
+      }
+      String content = fileName.toLowerCase(Locale.ROOT).endsWith(".txt") ? "" : EMPTY_NOTE;
+      String typed = name.get().trim();
+      ioThen(() -> {
+        try {
+          return NoteFiles.createNote(dir, typed, content);
+        } catch (FileAlreadyExistsException race) {
+          return null; // appeared after the check: nothing was overwritten
+        }
+      }, created -> {
+        if (created == null) {
+          promptNewNote(v, dir, "\"" + fileName + "\" was just created by another program, so a new name is suggested.");
+        } else {
+          scanVault(v, created);
+          openNote(created);
+        }
+      }, "The note could not be created.", null);
+      return;
+    }
+  }
+
+  private void newFolder() {
+    Path dir = targetFolder();
+    if (dir == null) return;
+    Workspace.Vault v = workspace.active().get();
+    while (true) {
+      Optional<String> name = Dialogs.text(stage, "New folder", "Name of the new folder (in \"" + dir.getFileName() + "\"):", "New Folder");
+      if (name.isEmpty()) return;
+      Optional<String> problem = NoteFiles.validateName(name.get());
+      if (problem.isPresent()) {
+        Dialogs.error(stage, "Invalid name", problem.get());
+        continue;
+      }
+      Path target = dir.resolve(name.get().trim());
+      if (Files.exists(target)) {
+        Dialogs.error(stage, "Folder exists", "A folder with that name already exists.");
+        continue;
+      }
+      ioThen(() -> Files.createDirectory(target), r -> scanVault(v, r), "The folder could not be created.", null);
+      return;
+    }
+  }
+
+  private void renameNote() {
+    Path p = selectedOrCurrentNote();
+    if (p == null) return;
+    Path file = Workspace.canonical(p);
+    Workspace.Vault v = workspace.vaultFor(file).orElse(null);
+    if (v == null) return;
+    Optional<NoteTab> tab = tabFor(file);
+    String ext = file.getFileName().toString().substring(NoteFiles.title(file.getFileName().toString()).length());
+    while (true) {
+      Optional<String> name = Dialogs.text(stage, "Rename note", "New name for \"" + NoteFiles.title(file.getFileName().toString()) + "\":",
+          NoteFiles.title(file.getFileName().toString()));
+      if (name.isEmpty()) return;
+      Optional<String> problem = NoteFiles.validateName(name.get());
+      if (problem.isPresent()) {
+        Dialogs.error(stage, "Invalid name", problem.get());
+        continue;
+      }
+      String newTitle = NoteFiles.title(name.get().trim());
+      if (newTitle.equals(NoteFiles.title(file.getFileName().toString()))) return;
+      boolean caseOnly = newTitle.equalsIgnoreCase(NoteFiles.title(file.getFileName().toString()));
+      if (!caseOnly && NoteFiles.isTitleTaken(file.getParent(), newTitle)) {
+        Dialogs.error(stage, "Name already used", "A note or file named \"" + newTitle + "\" already exists in this folder.");
+        continue;
+      }
+      Path target = file.resolveSibling(newTitle + ext);
+      if (tab.isPresent() && tab.get().isDirty() && !resolveUnsaved(List.of(tab.get()), "Rename")) return;
+      ioThen(() -> {
+        if (caseOnly) {
+          Path tmp = file.resolveSibling(AtomicFiles.TEMP_PREFIX + "rename-" + System.nanoTime());
+          Files.move(file, tmp);
+          Files.move(tmp, target);
+        } else {
+          Files.move(file, target); // no REPLACE_EXISTING: never overwrites
+        }
+        return Workspace.canonical(target);
+      }, moved -> {
+        tab.ifPresent(t -> {
+          t.setFile(moved);
+          t.setStamp(NoteTab.DiskStamp.of(moved));
+        });
+        replacePathReferences(file, moved);
+        scanVault(v, moved);
+        persistSession();
+        flash("Renamed to " + moved.getFileName());
+      }, "The note could not be renamed.", null);
+      return;
+    }
+  }
+
+  /** Keep recents and favourites pointing at a renamed/moved note. */
+  private void replacePathReferences(Path oldFile, Path newFile) {
+    String o = norm(oldFile).toString();
+    String n = norm(newFile).toString();
+    settings().recentNotes.replaceAll(s -> s.equalsIgnoreCase(o) ? n : s);
+    settings().pinnedNotes.replaceAll(s -> s.equalsIgnoreCase(o) ? n : s);
+    context.saveSettingsAsync();
+  }
+
+  private void deleteNote() {
+    Path p = selectedNoteInTree();
+    if (p == null) return;
+    Workspace.Vault v = workspace.vaultFor(p).orElse(null);
+    boolean trash = trashSupported();
+    if (!Dialogs.confirm(stage, "Delete note", "Delete \"" + p.getFileName() + "\"?\n\n"
+        + (trash ? "It will be moved to the Recycle Bin." : "This cannot be undone (no Recycle Bin available)."), "Delete")) return;
+    tabFor(Workspace.canonical(p)).ifPresent(this::removeTab); // user confirmed deleting the note itself
+    ioThen(() -> {
+      delete(p, trash);
+      return null;
+    }, r -> {
+      if (v != null) scanVault(v, null);
+      flash(trash ? "Moved to Recycle Bin" : "Deleted");
+    }, "The note could not be deleted.", null);
+  }
+
+  private void deleteFolder() {
+    Path p = selectedFolderInTree();
+    if (p == null) return;
+    Workspace.Vault v = workspace.vaultFor(p).orElse(null);
+    if (v == null || Workspace.key(Workspace.canonical(p)).equals(v.key())) {
+      Dialogs.error(stage, "Cannot delete the vault folder", "Skrib never deletes a whole vault. Close it instead (the folder is kept).");
+      return;
+    }
+    long count;
+    try (Stream<Path> s = Files.walk(p)) {
+      count = s.filter(f -> Files.isRegularFile(f) && NoteFiles.isNote(f)).count();
+    } catch (IOException e) {
+      count = -1;
+    }
+    List<NoteTab> inside = new ArrayList<>();
+    forEachTab(t -> {
+      if (Workspace.isInside(Workspace.canonical(p), t.file())) inside.add(t);
+    });
+    if (!resolveUnsaved(inside, "Delete folder")) return;
+    boolean trash = trashSupported();
+    if (!Dialogs.confirm(stage, "Delete folder", "Delete the folder \"" + p.getFileName() + "\""
+        + (count >= 0 ? " and the " + count + " note(s) inside it" : "") + "?\n\n"
+        + (trash ? "It will be moved to the Recycle Bin." : "This cannot be undone."), "Delete folder")) return;
+    inside.forEach(this::removeTab);
+    ioThen(() -> {
+      delete(p, trash);
+      return null;
+    }, r -> scanVault(v, null), "The folder could not be deleted.", null);
+  }
+
+  private void togglePin() {
+    Path p = selectedOrCurrentNote();
+    if (p == null) return;
+    String key = norm(p).toString();
+    if (!settings().pinnedNotes.remove(key)) settings().pinnedNotes.add(key);
+    context.saveSettingsAsync();
+    workspace.vaultFor(p).ifPresent(v -> scanVault(v, p));
+  }
+
+  private void setSort(String mode) {
+    settings().sortMode = mode;
+    context.saveSettingsAsync();
+    workspace.vaults().forEach(v -> {
+      if (v.status().usable()) scanVault(v, null);
+    });
+  }
+
+  /** Next/previous note in the active vault, opened in the current tab (unsaved edits resolved first). */
+  private void navigateNote(int direction) {
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (v == null) return;
+    VaultState st = vaultStates.get(v.key());
+    if (st == null || st.notes.isEmpty()) return;
+    NoteTab cur = currentTab();
+    Path from = cur != null && cur.vault() == v ? cur.file() : null;
+    Path next = NoteIndex.neighbour(st.notes, from == null ? null : matchCase(st.notes, from), direction);
+    if (next == null) {
+      flash(direction > 0 ? "Last note reached" : "First note reached");
+      return;
+    }
+    Path canon = Workspace.canonical(next);
+    Optional<NoteTab> existing = tabFor(canon);
+    if (existing.isPresent()) {
+      tabs.getSelectionModel().select(existing.get());
+    } else if (cur != null && cur.vault() == v && !cur.isDirty()) {
+      int idx = tabs.getTabs().indexOf(cur);
+      openTab(v, canon, false).thenAccept(nt -> Platform.runLater(() -> {
+        if (nt == null) return;
+        tabs.getTabs().remove(nt);
+        tabs.getTabs().add(Math.min(idx, tabs.getTabs().size()), nt);
+        tabs.getSelectionModel().select(nt);
+        removeTab(cur);
+      }));
+    } else {
+      openTab(v, canon, true);
+    }
+    flash((direction > 0 ? "Next note: " : "Previous note: ") + next.getFileName());
+  }
+
+  private static Path matchCase(List<Path> notes, Path p) {
+    String k = Workspace.key(p);
+    for (Path n : notes) {
+      if (Workspace.key(Workspace.canonical(n)).equals(k)) return n;
+    }
+    return p;
+  }
+
+  private void rememberRecent(Path p) {
+    List<String> r = settings().recentNotes;
+    String key = norm(p).toString();
+    r.removeIf(s -> s.equalsIgnoreCase(key));
+    r.add(0, key);
+    while (r.size() > 30) r.remove(r.size() - 1);
+    context.saveSettingsAsync();
+  }
+
+  private void rebuildRecentMenu() {
+    recentMenu.getItems().clear();
+    for (String s : settings().recentNotes) {
+      Path p = Paths.get(s);
+      Optional<Workspace.Vault> v = workspace.vaultFor(p);
+      if (v.isEmpty()) continue;
+      MenuItem mi = new MenuItem(v.get().name() + " › " + v.get().root().relativize(Workspace.canonical(p)).toString().replace('\\', '/'));
+      mi.setMnemonicParsing(false);
+      mi.setOnAction(e -> {
+        if (Files.isRegularFile(p)) openNote(p);
+      });
+      recentMenu.getItems().add(mi);
+      if (recentMenu.getItems().size() >= 15) break;
+    }
+    recentMenu.setDisable(recentMenu.getItems().isEmpty());
+  }
+
+  // ---- import / export / backups
+  private void importNotes() {
+    Path dir = targetFolder();
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (dir == null || v == null) return;
+    FileChooser fc = new FileChooser();
+    fc.setTitle("Import notes");
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("Markdown, text or HTML", "*.md", "*.markdown", "*.txt", "*.html", "*.htm"));
+    List<File> files = fc.showOpenMultipleDialog(stage);
+    if (files == null || files.isEmpty()) return;
+    ioThen(() -> {
+      List<String> failed = new ArrayList<>();
+      for (File f : files) {
+        try {
+          String html = NoteExporter.importToHtml(f.getName(), Files.readString(f.toPath(), StandardCharsets.UTF_8));
+          String base = f.getName().replaceFirst("\\.[^.]+$", "");
+          String title = NoteFiles.suggestTitle(dir, base);
+          NoteFiles.createNote(dir, title, html); // never overwrites
+        } catch (Exception e) {
+          failed.add(f.getName() + ": " + e.getMessage());
+        }
+      }
+      return failed;
+    }, failed -> {
+      scanVault(v, null);
+      Dialogs.info(stage, "Import", (files.size() - failed.size()) + " file(s) imported into \"" + dir.getFileName() + "\"."
+          + (failed.isEmpty() ? "" : "\n\nNot imported:\n" + String.join("\n", failed)));
+    }, "Import failed.", null);
+  }
+
+  private void exportNote() {
+    NoteTab t = currentTab();
+    if (t == null) return;
+    FileChooser fc = new FileChooser();
+    fc.setTitle("Export note");
+    FileChooser.ExtensionFilter md = new FileChooser.ExtensionFilter("Markdown (*.md)", "*.md");
+    FileChooser.ExtensionFilter txt = new FileChooser.ExtensionFilter("Plain text (*.txt)", "*.txt");
+    FileChooser.ExtensionFilter html = new FileChooser.ExtensionFilter("HTML (*.html)", "*.html");
+    fc.getExtensionFilters().addAll(md, txt, html);
+    fc.setInitialFileName(t.title() + ".md");
+    File out = fc.showSaveDialog(stage); // the OS dialog confirms overwriting
+    if (out == null) return;
+    NoteExporter.Format fmt = fc.getSelectedExtensionFilter() == txt ? NoteExporter.Format.TEXT
+        : fc.getSelectedExtensionFilter() == html ? NoteExporter.Format.HTML : NoteExporter.Format.MARKDOWN;
+    String source = t.editor().getContent();
+    String content = isPlainText(t.file()) ? (fmt == NoteExporter.Format.HTML ? "<pre>" + skrib.notes.HtmlText.escape(source) + "</pre>" : source)
+        : NoteExporter.export(source, fmt);
+    ioThen(() -> {
+      AtomicFiles.writeString(out.toPath(), content);
+      return null;
+    }, r -> flash("Exported " + out.getName()), "Export failed.", null);
+  }
+
+  private void exportVault() {
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (v == null) return;
+    DirectoryChooser dc = new DirectoryChooser();
+    dc.setTitle("Choose a folder for the Markdown export");
+    File out = dc.showDialog(stage);
+    if (out == null) return;
+    Path target = Workspace.canonical(out.toPath());
+    if (Workspace.isInside(v.root(), target) || Workspace.key(target).equals(v.key())) {
+      Dialogs.error(stage, "Export", "Please choose a folder outside the vault.");
+      return;
+    }
+    VaultState st = vaultStates.get(v.key());
+    List<Path> notes = st == null ? List.of() : st.notes;
+    ioThen(() -> {
+      int n = 0;
+      for (Path p : notes) {
+        Path rel = v.root().relativize(Workspace.canonical(p));
+        Path dest = NoteFiles.uniqueSibling(target.resolve(rel.toString().replaceFirst("\\.[^.\\\\/]+$", "") + ".md"));
+        String src = context.notes().read(p);
+        AtomicFiles.writeString(dest, isPlainText(p) ? src : NoteExporter.toMarkdown(src));
+        n++;
+      }
+      return n;
+    }, n -> Dialogs.info(stage, "Export", n + " note(s) exported as Markdown to " + target), "Export failed.", null);
+  }
+
+  private void restoreBackup() {
+    NoteTab t = currentTab();
+    if (t == null) return;
+    Runnable go = () -> {
+      BackupManager bm = context.notes().backups();
+      ioThen(() -> bm.list(t.vault().root(), t.file()), backups -> {
+        if (backups.isEmpty()) {
+          Dialogs.info(stage, "Backups", "No backups exist yet for this note. Backups are created automatically when you save changes.");
+          return;
+        }
+        BackupDialog.show(stage, t.file(), backups, bm).ifPresent(b -> ioThen(() -> {
+          context.notes().restore(t.vault().root(), t.file(), b);
+          return new Object[] {context.notes().read(t.file()), NoteTab.DiskStamp.of(t.file())};
+        }, r -> {
+          t.editor().load((String) r[0], isPlainText(t.file()), t.file(), t.vault().root());
+          t.setStamp((NoteTab.DiskStamp) r[1]);
+          flash("Restored backup (previous version kept as a backup)");
+        }, "Restore failed.", null));
+      }, "Could not list backups.", null);
+    };
+    if (t.isDirty()) saveTab(t, true).thenAccept(ok -> Platform.runLater(go));
+    else go.run();
+  }
+
+  // ================================================================== search
+  private void focusSearch() {
+    if (!sidebarVisible) toggleSidebar();
+    sidebar.focusSearch();
+  }
+
+  @Override public void searchChanged(String query, boolean allVaults) {
+    pendingSearchQuery = query;
+    searchDebounce.playFromStart();
+    persistSession();
+  }
+
+  private void runSearch() {
+    String q = pendingSearchQuery;
+    int gen = searchGeneration.incrementAndGet();
+    if (q.isEmpty()) {
+      sidebar.clearSearch();
+      return;
+    }
+    boolean all = sidebar.searchAllVaults();
+    List<Path> notes = new ArrayList<>();
+    Workspace.Vault active = workspace.active().orElse(null);
+    for (Workspace.Vault v : workspace.vaults()) {
+      if (!all && v != active) continue;
+      VaultState st = vaultStates.get(v.key());
+      if (st != null) notes.addAll(st.notes);
+    }
+    CompletableFuture.supplyAsync(() -> NoteIndex.search(notes, q, context.notes(), () -> searchGeneration.get() != gen, 200), io())
+        .whenComplete((hits, err) -> Platform.runLater(() -> {
+          if (gen != searchGeneration.get()) return; // superseded (other query, scope or vault)
+          if (err != null) {
+            flash("Search failed");
+            return;
+          }
+          // drop hits whose vault was closed meanwhile
+          List<NoteIndex.SearchHit> live = hits.stream().filter(h -> workspace.vaultFor(h.path()).isPresent()).toList();
+          sidebar.showResults(live, q);
+        }));
+  }
+
+  @Override public void searchHitActivated(NoteIndex.SearchHit hit) {
+    openNote(hit.path());
+  }
+
+  // ================================================================== view
+  private void toggleSidebar() {
+    if (sidebarVisible) {
+      settings().sidebarDivider = split.getDividerPositions()[0];
+      split.getItems().remove(sidebar.node());
+    } else {
+      split.getItems().add(0, sidebar.node());
+      split.setDividerPositions(settings().sidebarDivider);
+    }
+    sidebarVisible = !sidebarVisible;
+    settings().showNotesList = sidebarVisible;
+    context.saveSettingsAsync();
+  }
+
+  public boolean isSidebarVisible() { return sidebarVisible; }
+
+  private void zoomBy(double f) {
+    setZoom((currentTab() != null ? currentTab().editor().getZoom() : settings().zoom) * f);
+  }
+
+  private void setZoom(double z) {
+    double clamped = Math.max(0.25, Math.min(5.0, z));
+    forEachTab(t -> t.editor().setZoom(clamped));
+    if (Math.abs(settings().zoom - clamped) > 1e-6) {
+      settings().zoom = clamped;
+      context.saveSettingsAsync();
+    }
+  }
+
+  private void setTheme(String pref) {
+    settings().theme = pref;
+    theme.setPreference(pref);
+    context.saveSettingsAsync();
+    flash("Theme: " + switch (pref) { case "light" -> "light"; case "dark" -> "dark"; default -> "follows Windows"; });
+  }
+
+  private void updateTitle() {
+    NoteTab t = currentTab();
+    stage.setTitle(t == null ? "Skrib" : (t.isDirty() ? "• " : "") + t.title() + " — " + t.vault().name() + " — Skrib");
+  }
+
+  private void showPalette() {
+    if (palette == null) {
+      palette = new CommandPalette<>("Type a command…", q -> actions.search(q, false).stream()
+          .filter(a -> !a.id().startsWith("context.")).toList(),
+          a -> new CommandPalette.Row(a.label(), a.category(), shortcutText(a)),
+          a -> actions.run(a.id(), ActionRegistry.Source.PALETTE));
+    }
+    palette.show(stage, "");
+  }
+
+  private String shortcutText(AppAction a) {
+    if (a.shortcutId() == null) return "";
+    String c = settings().shortcuts.getOrDefault(a.shortcutId(), "");
+    return c.replace("Shortcut", "Ctrl");
+  }
+
+  private void showQuickSwitcher() {
+    if (switcher == null) {
+      switcher = new CommandPalette<>("Open a note by name (all open vaults)…", this::switcherItems,
+          p -> {
+            Workspace.Vault v = workspace.vaultFor(p).orElse(null);
+            String rel = v == null ? p.toString() : v.root().relativize(Workspace.canonical(p)).toString().replace('\\', '/');
+            return new CommandPalette.Row(NoteFiles.title(p.getFileName().toString()), (v == null ? "" : v.name() + " › ") + rel, "");
+          },
+          this::openNote);
+    }
+    switcher.show(stage, "");
+  }
+
+  private List<Path> switcherItems(String query) {
+    String q = query == null ? "" : query.strip().toLowerCase(Locale.ROOT);
+    List<Path> all = new ArrayList<>();
+    for (Workspace.Vault v : workspace.vaults()) {
+      VaultState st = vaultStates.get(v.key());
+      if (st != null) all.addAll(st.notes);
+    }
+    if (q.isEmpty()) {
+      List<Path> recent = new ArrayList<>();
+      for (String s : settings().recentNotes) {
+        Path p = Paths.get(s);
+        if (workspace.vaultFor(p).isPresent() && Files.isRegularFile(p)) recent.add(p);
+        if (recent.size() >= 20) break;
+      }
+      return recent;
+    }
+    List<Path> starts = new ArrayList<>();
+    List<Path> contains = new ArrayList<>();
+    for (Path p : all) {
+      String t = NoteFiles.title(p.getFileName().toString()).toLowerCase(Locale.ROOT);
+      if (t.startsWith(q)) starts.add(p);
+      else if (t.contains(q) || p.toString().toLowerCase(Locale.ROOT).contains(q)) contains.add(p);
+    }
+    starts.addAll(contains);
+    return starts.size() > 100 ? starts.subList(0, 100) : starts;
+  }
+
+  // ================================================================== gestures
+  @Override public UiContext currentContext() {
+    Scene sc = stage.getScene();
+    Node f = sc == null ? null : sc.getFocusOwner();
+    if (f != null) {
+      if (f == sidebar.node() || isInside(f, sidebar.node())) {
+        if (isInside(f, sidebar.vaultListNode())) return UiContext.VAULTS;
+        if (sidebar.isSearching() && (isInside(f, sidebar.resultsNode()) || f == sidebar.searchNode())) return UiContext.SEARCH;
+        if (isInside(f, sidebar.treeNode())) return UiContext.NOTES;
+      }
+      if (graphContextCheck != null && graphContextCheck.test(f)) return UiContext.GRAPH;
+    }
+    return currentTab() != null ? UiContext.EDITOR : UiContext.NONE;
+  }
+
+  private java.util.function.Predicate<Node> graphContextCheck;
+
+  public void setGraphContextCheck(java.util.function.Predicate<Node> p) { graphContextCheck = p; }
+
+  @Override public void scroll(UiContext ctx, double px) {
+    switch (ctx) {
+      case EDITOR -> {
+        if (currentTab() != null) currentTab().editor().scrollBy(px);
+      }
+      case NOTES -> scrollControl(sidebar.treeNode(), px);
+      case SEARCH -> scrollControl(sidebar.resultsNode(), px);
+      case VAULTS -> { } // never scroll/switch vaults continuously
+      default -> {
+        if (contextScroll != null) contextScroll.accept(ctx, px);
+      }
+    }
+  }
+
+  private java.util.function.BiConsumer<UiContext, Double> contextScroll;
+
+  public void setContextScroll(java.util.function.BiConsumer<UiContext, Double> c) { contextScroll = c; }
+
+  private static void scrollControl(Node control, double px) {
+    for (Node n : control.lookupAll(".scroll-bar")) {
+      if (n instanceof javafx.scene.control.ScrollBar sb && sb.getOrientation() == javafx.geometry.Orientation.VERTICAL && sb.isVisible()) {
+        double range = sb.getMax() - sb.getMin();
+        sb.setValue(Math.max(sb.getMin(), Math.min(sb.getMax(), sb.getValue() + px / Math.max(200, control.getLayoutBounds().getHeight() * 8) * range)));
+        return;
+      }
+    }
+  }
+
+  private void moveInContext(int d) {
+    switch (currentContext()) {
+      case NOTES -> sidebar.moveSelection(d);
+      case SEARCH -> sidebar.moveResultSelection(d);
+      case VAULTS -> {
+        // explicit, focused vault list only: move the highlight; switching needs Enter/click
+        ListView<Workspace.Vault> l = sidebar.vaultListNode();
+        int n = l.getItems().size();
+        if (n > 0) l.getFocusModel().focus(Math.max(0, Math.min(n - 1, l.getFocusModel().getFocusedIndex() + d)));
+      }
+      case GRAPH, HELP -> {
+        if (contextNav != null) contextNav.accept(currentContext(), d);
+      }
+      default -> navigateNote(d);
+    }
+  }
+
+  private java.util.function.BiConsumer<UiContext, Integer> contextNav;
+
+  public void setContextNav(java.util.function.BiConsumer<UiContext, Integer> c) { contextNav = c; }
+
+  private void showGestureView(GestureController.View v) {
+    gestureChip.setText(v.text());
+    gestureChip.setTooltip(new Tooltip(v.detail() == null || v.detail().isEmpty() ? v.text() : v.text() + "\n" + v.detail()));
+    gestureChip.setAccessibleText("Gesture status: " + v.text());
+    gestureStatus.setText("");
+    gestureStatus.getStyleClass().removeAll("status-ok", "status-warn", "status-error", "status-info");
+    gestureChip.getStyleClass().removeAll("status-ok", "status-warn", "status-error", "status-info");
+    String style = switch (v.state()) {
+      case UNAVAILABLE -> "status-error";
+      case PAUSED, STARTING -> "status-warn";
+      case HAND_TRACKED, DISPATCHED -> "status-ok";
+      case RECOGNIZED -> "status-info";
+      default -> null;
+    };
+    if (style != null) gestureChip.getStyleClass().add(style);
+    contextLabel.setText(v.state() == GestureController.State.OFF ? "" : "Gestures act on: " + v.context().label);
+  }
+
+  private void onGestureStatus(skrib.gesture.GestureService.Status st) {
+    cameraLabel.getStyleClass().removeAll("camera-on", "camera-off", "camera-error");
+    switch (st.cameraState()) {
+      case "on" -> {
+        cameraLabel.setText("● Camera on");
+        cameraLabel.getStyleClass().add("camera-on");
+      }
+      case "starting" -> {
+        cameraLabel.setText("● Camera starting…");
+        cameraLabel.getStyleClass().add("camera-on");
+      }
+      case "unavailable", "lost" -> {
+        cameraLabel.setText("Camera " + st.cameraState());
+        cameraLabel.getStyleClass().add("camera-error");
+      }
+      default -> {
+        cameraLabel.setText("Camera off");
+        cameraLabel.getStyleClass().add("camera-off");
+      }
+    }
+    cameraLabel.setTooltip(new Tooltip("Camera frames are processed locally and never stored or sent."));
+    if (st.workerState() == skrib.worker.WorkerManager.State.FAILED && gesturesToggleItem.isSelected() && !failureShown) {
+      failureShown = true;
+      setGestureToggle(false);
+      Platform.runLater(() -> Dialogs.error(stage, "Hand gestures unavailable", "The gesture engine could not run:\n" + st.detail()
+          + "\n\nSkrib keeps working normally — every gesture action has a keyboard shortcut (F1).\nSee Help › Troubleshooting."));
+    }
+  }
+
+  private void enableGestures() {
+    failureShown = false;
+    if (!settings().onboardingDone) {
+      Platform.runLater(this::calibration);
+      return;
+    }
+    gestures.service().start();
+  }
+
+  private void disableGestures() {
+    pauseItem.setSelected(false);
+    Thread t = new Thread(gestures.service()::stop, "skrib-gesture-stop");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  private void setGestureToggle(boolean on) {
+    suppressGestureToggle = true;
+    gesturesToggleItem.setSelected(on);
+    suppressGestureToggle = false;
+  }
+
+  private void restartGestures() {
+    Thread t = new Thread(() -> {
+      gestures.service().stop();
+      gestures.service().start();
+    }, "skrib-gesture-restart");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  private void rebuildProfileMenu() {
+    profileMenu.getItems().clear();
+    ToggleGroup group = new ToggleGroup();
+    for (GestureProfile p : settings().profiles) {
+      RadioMenuItem item = new RadioMenuItem(p.name);
+      item.setMnemonicParsing(false);
+      item.setToggleGroup(group);
+      item.setSelected(p.name.equals(settings().activeProfile));
+      item.setOnAction(e -> {
+        settings().activeProfile = p.name;
+        gestures.service().applySettings(settings());
+        context.saveSettingsAsync();
+        flash("Gesture profile: " + p.name);
+      });
+      profileMenu.getItems().add(item);
+    }
+  }
+
+  private void calibration() {
+    CalibrationDialog.show(stage, gestures.service(), settings()).ifPresentOrElse(s -> {
+      boolean restart = gestures.service().applySettings(s);
+      context.replaceSettings(s);
+      if (restart) restartGestures();
+      setGestureToggle(true);
+      if (!gestures.service().isOn()) gestures.service().start();
+      flash("Gesture setup saved");
+    }, () -> {
+      if (!settings().onboardingDone) {
+        setGestureToggle(false);
+        disableGestures();
+      } else {
+        gestures.service().applySettings(settings());
+      }
+    });
+  }
+
+  private void openSettings() {
+    SettingsDialog.show(stage, settings(), context.paths(), 0).ifPresent(s -> {
+      boolean restart = gestures.service().applySettings(s);
+      context.replaceSettings(s);
+      theme.setPreference(s.theme);
+      applyShortcuts();
+      rebuildProfileMenu();
+      refreshMenus();
+      if (restart) restartGestures();
+      flash("Settings saved");
+    });
+  }
+
+  // ================================================================== help
+  private void showHelp() {
+    if (helpOpener != null) helpOpener.run();
+    else showShortcuts();
+  }
+
+  private Runnable helpOpener;
+
+  public void setHelpOpener(Runnable r) { helpOpener = r; }
+
+  private void showShortcuts() {
+    StringBuilder sb = new StringBuilder();
+    Shortcuts.LABELS.forEach((id, label) -> {
+      String combo = settings().shortcuts.getOrDefault(id, "");
+      sb.append(label).append(":  ").append(combo.isBlank() ? "(unassigned)" : combo.replace("Shortcut", "Ctrl")).append('\n');
+    });
+    sb.append("\nSearch box: ↓ to results, Enter to open, Esc to clear.");
+    Dialogs.info(stage, "Keyboard shortcuts", sb.toString());
+  }
+
+  private void showPrivacy() {
+    Dialogs.info(stage, "Privacy", """
+        Skrib is local-first.
+        • Notes stay in your vault folders; backups and settings are stored in your user profile (%APPDATA%\\Skrib).
+        • The camera is used only while Hands Free › Detect Hand Gestures is on (red indicator in the status bar).
+        • Camera frames and hand landmarks are processed on this computer and are never stored, logged or transmitted.
+        • Skrib makes no network connections and collects no telemetry.
+        • Logs contain only states, timings and errors - never note content - and are deleted after the retention \
+        period set in Settings › Privacy.""");
+  }
+
+  private void showAbout() {
+    Dialogs.info(stage, "About Skrib", "Skrib " + AppInfo.version() + "\nLocal-first notes with hand-gesture control.\nJava "
+        + System.getProperty("java.version") + ", JavaFX " + System.getProperty("javafx.runtime.version", "?")
+        + "\nSession " + Log.SESSION_ID);
+  }
+
+  // ================================================================== lifecycle
+  private void exit() {
+    if (confirmExit()) {
+      stage.hide();
+      Platform.exit();
+    }
+  }
+
+  /** Window close: resolve unsaved changes in every tab. Returns false if the user cancelled. */
+  public boolean confirmExit() {
+    List<NoteTab> all = new ArrayList<>();
+    forEachTab(all::add);
+    if (!resolveUnsaved(all, "Exit")) return false;
+    if (workspace.active().isPresent() && sidebar.shownVault() != null && workspace.vaults().contains(sidebar.shownVault())) {
+      entry(sidebar.shownVault()).expanded = new ArrayList<>(sidebar.expandedFolders());
+    }
+    persistSession();
+    return true;
+  }
+
+  /** Application stop: stop the gesture worker (no orphans); pending saves are flushed by AppContext. */
+  public void shutdown() {
+    closed = true;
+    autosaveTicker.stop();
+    if (gestures != null) {
+      try {
+        CompletableFuture.runAsync(gestures::close).get(8, TimeUnit.SECONDS);
+      } catch (Exception e) {
+        LOG.warning("gesture worker did not stop cleanly: " + e.getClass().getSimpleName());
+      }
+    }
+    context.saveSettingsAsync();
+  }
+
+  // ================================================================== helpers
+  @FunctionalInterface
+  private interface IoTask<T> {
+    T call() throws Exception;
+  }
+
+  private <T> void ioThen(IoTask<T> task, Consumer<T> onSuccess, String errorMessage) {
+    ioThen(task, onSuccess, errorMessage, null);
+  }
+
+  private <T> void ioThen(IoTask<T> task, Consumer<T> onSuccess, String errorMessage, Runnable onError) {
+    CompletableFuture.supplyAsync(() -> {
+      try {
+        return task.call();
+      } catch (Exception e) {
+        throw new java.util.concurrent.CompletionException(e);
+      }
+    }, io()).whenComplete((r, err) -> Platform.runLater(() -> {
+      if (err == null) {
+        onSuccess.accept(r);
+      } else {
+        Throwable c = err.getCause() != null ? err.getCause() : err;
+        LOG.log(Level.WARNING, errorMessage + " (" + c.getClass().getSimpleName() + ")");
+        if (onError != null) onError.run();
+        Dialogs.error(stage, "Error", errorMessage + "\n" + c.getMessage());
+      }
+    }));
+  }
+
+  private static boolean isInside(Node n, Class<?> type) {
+    for (Node p = n; p != null; p = p.getParent()) if (type.isInstance(p)) return true;
+    return false;
+  }
+
+  private static boolean isInside(Node n, Node ancestor) {
+    for (Node p = n; p != null; p = p.getParent()) if (p == ancestor) return true;
+    return false;
+  }
+
+  private void reveal(Path folder) {
+    CompletableFuture.runAsync(() -> {
+      try {
+        java.awt.Desktop.getDesktop().open(folder.toFile());
+      } catch (Exception e) {
+        LOG.warning("cannot open folder: " + e.getClass().getSimpleName());
+      }
+    });
+  }
+
+  private static boolean trashSupported() {
+    try {
+      return java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.MOVE_TO_TRASH);
+    } catch (Throwable t) {
+      return false;
+    }
+  }
+
+  private static void delete(Path p, boolean trash) throws IOException {
+    if (trash && java.awt.Desktop.getDesktop().moveToTrash(p.toFile())) return;
+    if (Files.isDirectory(p)) {
+      try (Stream<Path> s = Files.walk(p)) {
+        for (Path x : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(x);
+      }
+    } else {
+      Files.delete(p);
+    }
+  }
+
+  private static Path norm(Path p) {
+    return p.toAbsolutePath().normalize();
+  }
+}

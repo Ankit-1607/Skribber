@@ -101,6 +101,18 @@ class SettingsTest {
   }
 
   @Test
+  void upgradeNeverResetsCustomShortcuts() throws Exception {
+    Path f = dir.resolve("settings.json");
+    // a 2.0 user bound Ctrl+P (new default of the quick switcher) to Save
+    Files.writeString(f, "{\"schemaVersion\":1,\"shortcuts\":{\"save\":\"Shortcut+P\",\"newNote\":\"Shortcut+N\"}}", StandardCharsets.UTF_8);
+    Settings s = new SettingsStore(f).load(null);
+    assertEquals("Shortcut+P", s.shortcuts.get(Shortcuts.SAVE));
+    assertEquals("", s.shortcuts.get(Shortcuts.QUICK_SWITCHER), "conflicting new default left unassigned");
+    assertEquals("Shortcut+Shift+P", s.shortcuts.get(Shortcuts.COMMAND_PALETTE));
+    assertEquals(List.of(), SettingsValidator.validateShortcuts(s.shortcuts));
+  }
+
+  @Test
   void workspaceRoundTripAndSanitizing() throws Exception {
     Path f = dir.resolve("settings.json");
     Settings s = new Settings();

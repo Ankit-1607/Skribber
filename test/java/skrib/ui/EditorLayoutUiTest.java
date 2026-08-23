@@ -33,16 +33,8 @@ class EditorLayoutUiTest {
     Files.writeString(vault.resolve("Long.html"), "<html><body>" + body + "<p id='last'>FINAL LINE</p></body></html>");
     h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':1,'vaultPath':'" + SkribHarness.path(vault)
         + "','recentNotes':['" + SkribHarness.path(vault.resolve("Long.html")) + "']}"));
-    waitFor(10, () -> h.scene().lookup(".tree-cell") != null);
-    runFx(() -> { h.stage.toFront(); h.stage.requestFocus(); });
-    new org.testfx.api.FxRobot().clickOn(cellWithText("Long.html"));
-    try {
-      waitFor(10, () -> h.stage.getTitle().contains("Long"));
-    } catch (Exception e) {
-      h.screenshot("debug-after-click");
-      throw new AssertionError("title=" + onFx(() -> h.stage.getTitle()) + " stage=" + onFx(() -> h.stage.getX() + "," + h.stage.getY()
-          + " " + h.stage.getWidth() + "x" + h.stage.getHeight()), e);
-    }
+    // schema-1 settings: migration turns the most recent note into a restored tab
+    waitFor(20, () -> webView() != null && webView().isVisible() && h.stage.getTitle().contains("Long"));
     return h;
   }
 
@@ -60,9 +52,9 @@ class EditorLayoutUiTest {
   /** Fraction of the editor pane's height covered by the WebView. */
   private double fill() {
     return onFx(() -> {
-      Node pane = h.scene().lookup("#editorPane");
-      WebView w = (WebView) h.scene().lookup(".web-view");
-      Bounds p = pane.localToScene(pane.getLayoutBounds());
+            WebView w = (WebView) h.scene().lookup(".web-view");
+      Node tabContent = ((javafx.scene.control.TabPane) h.scene().lookup("#noteTabs")).getSelectionModel().getSelectedItem().getContent();
+      Bounds p = tabContent.localToScene(tabContent.getLayoutBounds());
       Bounds b = w.localToScene(w.getLayoutBounds());
       double coveredBottom = Math.min(b.getMaxY(), p.getMaxY());
       return (coveredBottom - p.getMinY()) / p.getHeight();
@@ -86,7 +78,7 @@ class EditorLayoutUiTest {
     waitFor(5, () -> fill() > 0.97);
     h.screenshot("editor-maximized");
 
-    runFx(() -> ((javafx.scene.control.Button) h.scene().lookup("#toggleTreeViewButton")).fire());
+    runFx(() -> application.NoteApplication.current.run("view.toggleSidebar", skrib.actions.ActionRegistry.Source.MENU));
     waitFor(5, () -> fill() > 0.97);
     h.screenshot("editor-maximized-no-sidebar");
   }

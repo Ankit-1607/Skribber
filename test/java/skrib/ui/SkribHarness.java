@@ -46,6 +46,35 @@ public final class SkribHarness implements AutoCloseable {
     return h;
   }
 
+  /** Stop the app (like closing the window after confirmExit) and start it again on the same home. */
+  public void restart() throws Exception {
+    runFx(() -> {
+      if (!application.NoteApplication.current.confirmExit()) throw new IllegalStateException("exit cancelled");
+    });
+    FxToolkit.cleanupApplication(app);
+    FxToolkit.cleanupStages();
+    System.setProperty("skrib.home", home.toString());
+    stage = FxToolkit.registerPrimaryStage();
+    app = (NoteApplication) FxToolkit.setupApplication(NoteApplication.class);
+    waitFor(10, () -> stage.isShowing() && stage.getScene() != null);
+  }
+
+  public application.MainWindow window() {
+    return application.NoteApplication.current;
+  }
+
+  public org.testfx.api.FxRobot robot() {
+    return new org.testfx.api.FxRobot();
+  }
+
+  /** Bring the window to the front so robot input reaches it. */
+  public void focus() {
+    runFx(() -> {
+      stage.toFront();
+      stage.requestFocus();
+    });
+  }
+
   public Path vault(String name) throws IOException {
     return Files.createDirectories(root.resolve(name));
   }

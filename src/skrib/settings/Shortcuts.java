@@ -24,6 +24,13 @@ public final class Shortcuts {
   public static final String SETTINGS = "settings";
   public static final String DIAGNOSTICS = "diagnostics";
   public static final String HELP = "help";
+  public static final String COMMAND_PALETTE = "commandPalette";
+  public static final String QUICK_SWITCHER = "quickSwitcher";
+  public static final String FIND_IN_NOTE = "findInNote";
+  public static final String NEXT_TAB = "nextTab";
+  public static final String PREV_TAB = "prevTab";
+  public static final String OPEN_VAULT = "openVault";
+  public static final String GRAPH = "graph";
 
   public static final Map<String, String> DEFAULTS;
   public static final Map<String, String> LABELS;
@@ -45,7 +52,14 @@ public final class Shortcuts {
     put(d, l, PAUSE_GESTURES, "F8", "Pause/resume gesture control");
     put(d, l, SETTINGS, "Shortcut+Comma", "Settings");
     put(d, l, DIAGNOSTICS, "Shortcut+Shift+D", "Diagnostics");
-    put(d, l, HELP, "F1", "Keyboard shortcuts");
+    put(d, l, HELP, "F1", "Help");
+    put(d, l, COMMAND_PALETTE, "Shortcut+Shift+P", "Command palette");
+    put(d, l, QUICK_SWITCHER, "Shortcut+P", "Quick switcher (open note by name)");
+    put(d, l, FIND_IN_NOTE, "Shortcut+H", "Find & replace in note");
+    put(d, l, NEXT_TAB, "Ctrl+Tab", "Next tab");
+    put(d, l, PREV_TAB, "Ctrl+Shift+Tab", "Previous tab");
+    put(d, l, OPEN_VAULT, "Shortcut+Shift+O", "Open vault");
+    put(d, l, GRAPH, "Shortcut+G", "Graph view");
     DEFAULTS = Collections.unmodifiableMap(d);
     LABELS = Collections.unmodifiableMap(l);
   }

@@ -181,7 +181,16 @@ public final class SettingsValidator {
     // shortcuts: fill missing defaults, drop invalid/duplicate entries
     if (s.shortcuts == null) s.shortcuts = new java.util.LinkedHashMap<>();
     s.shortcuts.keySet().removeIf(k -> !Shortcuts.DEFAULTS.containsKey(k));
-    Shortcuts.DEFAULTS.forEach(s.shortcuts::putIfAbsent);
+    // New commands (added in a later version) get their default only if that key combination is
+    // still free, so a user's customised shortcuts are never reset by an upgrade.
+    for (Map.Entry<String, String> def : Shortcuts.DEFAULTS.entrySet()) {
+      if (s.shortcuts.containsKey(def.getKey())) continue;
+      Map<String, String> trial = new java.util.LinkedHashMap<>(s.shortcuts);
+      trial.put(def.getKey(), def.getValue());
+      boolean free = validateShortcuts(trial).size() <= validateShortcuts(s.shortcuts).size();
+      s.shortcuts.put(def.getKey(), free ? def.getValue() : "");
+      if (!free) fixes.add("default shortcut for " + def.getKey() + " left unassigned (key already used)");
+    }
     if (!validateShortcuts(s.shortcuts).isEmpty()) {
       s.shortcuts = new java.util.LinkedHashMap<>(Shortcuts.DEFAULTS);
       fixes.add("shortcuts reset to defaults");

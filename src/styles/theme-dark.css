@@ -1,0 +1,27 @@
+/* Dark palette (contrast of body text vs background > 12:1, muted text > 5:1). */
+.root {
+  -fx-base: #2b2d31;
+  -fx-background: #1e1f22;
+  -fx-control-inner-background: #1b1c1f;
+  -fx-control-inner-background-alt: #222327;
+  -fx-accent: #3b78e7;
+  -fx-default-button: #2f4f80;
+  -fx-focus-color: #6ea2ff;
+  -fx-faint-focus-color: #6ea2ff33;
+  -fx-selection-bar-non-focused: #34373d;
+  -fx-light-text-color: #e8e8ea;
+
+  -skrib-surface: #1b1c1f;
+  -skrib-surface-2: #232428;
+  -skrib-chrome: #2b2d31;
+  -skrib-border: #3d4047;
+  -skrib-text: #e8e8ea;
+  -skrib-muted: #a9adb6;
+  -skrib-accent: #6ea2ff;
+  -skrib-accent-text: #0e1117;
+  -skrib-hover: #33363c;
+  -skrib-ok: #7bd88f;
+  -skrib-warn: #f0b45b;
+  -skrib-error: #ff8a80;
+  -skrib-info: #8ab4f8;
+}

@@ -5,7 +5,6 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javafx.application.Application;
 import javafx.application.Platform;
-import javafx.fxml.FXMLLoader;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
@@ -14,11 +13,14 @@ import javafx.stage.Stage;
 import skrib.app.AppContext;
 import skrib.app.AppPaths;
 import skrib.app.Log;
+import skrib.ui.main.ThemeManager;
 
 public class NoteApplication extends Application {
+  /** The main window of the running instance (UI tests drive the app through it). */
+  public static volatile MainWindow current;
   private static final Logger LOG = Log.get(NoteApplication.class);
   private AppContext context;
-  private Scene1Controller controller;
+  private MainWindow window;
 
   @Override
   public void start(Stage primaryStage) {
@@ -27,20 +29,21 @@ public class NoteApplication extends Application {
     try {
       context = new AppContext(AppPaths.fromEnvironment());
 
-      FXMLLoader loader = new FXMLLoader(getClass().getResource("scene1.fxml"));
-      Parent root = loader.load();
-      Scene scene = new Scene(root, 1000, 680);
+      ThemeManager theme = new ThemeManager();
+      theme.initSystemThemeBlocking();
+      theme.setPreference(context.settings().theme);
+      window = new MainWindow(context, primaryStage, theme);
+      current = window;
+      Parent root = window.build();
+      Scene scene = new Scene(root, 1100, 720);
+      theme.style(scene);
 
       primaryStage.getIcons().add(new Image(getClass().getResource("/images/icon.png").toExternalForm()));
-      scene.getStylesheets().add(getClass().getResource("/styles/lightmode.css").toExternalForm());
-
-      controller = loader.getController();
-      controller.init(context, primaryStage, scene);
-
       primaryStage.setTitle("Skrib");
       primaryStage.setScene(scene);
+      window.attach(scene);
       primaryStage.setOnCloseRequest(event -> {
-        if (!controller.confirmExit()) event.consume();
+        if (!window.confirmExit()) event.consume();
       });
       primaryStage.show();
       long startupMs = System.currentTimeMillis() - ManagementFactory.getRuntimeMXBean().getStartTime();
@@ -55,7 +58,7 @@ public class NoteApplication extends Application {
 
   @Override
   public void stop() {
-    if (controller != null) controller.shutdown();
+    if (window != null) window.shutdown();
     if (context != null) context.shutdown();
     LOG.info("Skrib stopped");
     Log.shutdown();
