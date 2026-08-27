@@ -1,0 +1,718 @@
+package skrib.editor;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyBooleanProperty;
+import javafx.beans.property.ReadOnlyBooleanWrapper;
+import javafx.beans.property.ReadOnlyIntegerProperty;
+import javafx.beans.property.ReadOnlyIntegerWrapper;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
+import javafx.concurrent.Worker;
+import javafx.embed.swing.SwingFXUtils;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
+import javafx.scene.control.Tooltip;
+import javafx.scene.image.Image;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.DragEvent;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.TransferMode;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
+import javafx.stage.FileChooser;
+import javax.imageio.ImageIO;
+
+/**
+ * Skrib's note editor: a JavaFX WebView hosting a local editor page ({@code editor.html/js/css}).
+ *
+ * <p>Notes stay in their own format: HTML notes are edited as HTML (unknown but safe markup is
+ * preserved), plain-text notes are edited as plain text in a textarea and never interpreted as
+ * markup. See docs/EDITOR.md for the security model and limitations.
+ *
+ * <p>All methods must be called on the JavaFX Application Thread.
+ */
+public final class NoteEditor extends StackPane {
+  public enum Kind { HTML, TEXT }
+
+  private static final Logger LOG = Logger.getLogger(NoteEditor.class.getName());
+  private static final Gson GSON = new Gson();
+  private static final long MAX_IMAGE_BYTES = 25L * 1024 * 1024;
+  private static final Pattern IMG_SRC = Pattern.compile(
+      "<img\\b[^>]*?\\bsrc\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", Pattern.CASE_INSENSITIVE);
+  public static final String ACTIVE_CONTENT_BANNER =
+      "This note contains active content (scripts/embedded objects) that Skrib does not run. Editing would remove it.";
+
+  private final EditorHost host;
+  private final WebView view = new WebView();
+  private final WebEngine engine = view.getEngine();
+  private final String pageUrl;
+  private final ReadOnlyBooleanWrapper ready = new ReadOnlyBooleanWrapper(this, "ready", false);
+  private final ReadOnlyBooleanWrapper dirty = new ReadOnlyBooleanWrapper(this, "dirty", false);
+  private final ReadOnlyIntegerWrapper words = new ReadOnlyIntegerWrapper(this, "wordCount", 0);
+  private final ReadOnlyStringWrapper banner = new ReadOnlyStringWrapper(this, "banner", "");
+  private final HBox bannerBox = new HBox(8);
+  private final Label bannerLabel = new Label();
+  private final Button bannerButton = new Button("Edit anyway…");
+  private final HBox findBar = new HBox(6);
+  private final TextField findField = new TextField();
+  private final TextField replaceField = new TextField();
+  private final Label findCount = new Label();
+  private final HBox replaceBox = new HBox(6);
+  private final HBox toolbar = new HBox(2);
+
+  private boolean pageLoaded;
+  private String pageLocation; // the engine's own form of pageUrl, recorded on first successful load
+  private Runnable pendingLoad;
+  private Kind kind = Kind.HTML;
+  private Path noteFile;
+  private Path vaultRoot;
+  private String original = "";
+  private boolean crlf;
+  private boolean activeContent;
+  private boolean readOnly;
+  private boolean dark;
+  private long version;
+  private long savedVersion;
+  private Runnable onEnableEditingRequested;
+
+  public NoteEditor(EditorHost host) {
+    this.host = host;
+    getStyleClass().add("note-editor");
+    var res = NoteEditor.class.getResource("editor.html");
+    if (res == null) throw new IllegalStateException("editor.html missing from resources");
+    pageUrl = res.toExternalForm();
+
+    engine.setJavaScriptEnabled(true);
+    engine.setOnStatusChanged(e -> onMessage(e.getData()));
+    engine.setCreatePopupHandler(f -> null); // no window.open
+    engine.setOnAlert(e -> { });
+    engine.setConfirmHandler(s -> false);
+    engine.setPromptHandler(p -> null);
+    engine.getLoadWorker().exceptionProperty().addListener((o, a, ex) -> {
+      if (ex != null) LOG.warning("editor page failed to load: " + ex);
+    });
+    engine.getLoadWorker().stateProperty().addListener((o, a, s) -> {
+      if (s == Worker.State.SUCCEEDED && (pageLocation == null || pageLocation.equals(engine.getLocation()))) {
+        pageLocation = engine.getLocation();
+        pageLoaded = true;
+        js("Skrib.setDark(" + dark + ")");
+        Runnable r = pendingLoad;
+        pendingLoad = null;
+        if (r != null) r.run();
+      }
+    });
+    // the page blocks navigation itself; this is the last line of defence
+    engine.locationProperty().addListener((o, a, loc) -> {
+      if (pageLocation != null && loc != null && !loc.isEmpty() && !loc.equals(pageLocation)) {
+        LOG.warning("editor navigation blocked");
+        Platform.runLater(this::reloadPage);
+      }
+    });
+    view.setContextMenuEnabled(true);
+    view.setMinSize(0, 0);
+    view.setPrefSize(100, 100); // small preference: the BorderPane centre gives it all remaining space
+    view.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+    view.addEventFilter(KeyEvent.KEY_PRESSED, this::onKeyPressed);
+    view.addEventFilter(DragEvent.DRAG_OVER, this::onDragOver);
+    view.addEventFilter(DragEvent.DRAG_DROPPED, this::onDragDropped);
+
+    buildToolbar();
+    buildBanner();
+    buildFindBar();
+    VBox top = new VBox(toolbar, bannerBox, findBar);
+    BorderPane layout = new BorderPane(view);
+    layout.setTop(top);
+    getChildren().add(layout);
+    engine.load(pageUrl);
+  }
+
+  // ------------------------------------------------------------------ public API
+  public void load(String content, Kind kind, Path noteFile, Path vaultRoot) {
+    String c = content == null ? "" : content;
+    this.kind = kind;
+    this.noteFile = noteFile;
+    this.vaultRoot = vaultRoot;
+    this.original = c;
+    this.version = 0;
+    this.savedVersion = 0;
+    this.activeContent = false;
+    this.readOnly = false;
+    dirty.set(false);
+    ready.set(false);
+    setBanner("");
+    hideFind();
+    Runnable run = () -> {
+      String result;
+      if (kind == Kind.TEXT) {
+        crlf = dominantCrlf(c);
+        Map<String, Object> p = Map.of("content", c.replace("\r\n", "\n").replace('\r', '\n'));
+        result = (String) js("Skrib.loadText(" + GSON.toJson(p) + ")");
+      } else {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("content", c);
+        p.put("images", resolveImages(c, noteFile, vaultRoot));
+        result = (String) js("Skrib.loadHtml(" + GSON.toJson(p) + ")");
+      }
+      activeContent = result != null && JsonParser.parseString(result).getAsJsonObject().get("active").getAsBoolean();
+      if (activeContent) {
+        readOnly = true;
+        setBanner(ACTIVE_CONTENT_BANNER);
+      }
+      toolbar.setDisable(kind == Kind.TEXT || readOnly);
+      ready.set(true);
+    };
+    if (pageLoaded) run.run();
+    else pendingLoad = run;
+  }
+
+  public ReadOnlyBooleanProperty readyProperty() { return ready.getReadOnlyProperty(); }
+
+  /**
+   * The note content to save. Unedited notes return the exact original string (byte-exact round
+   * trip); edited HTML is re-serialised with decorations removed; TEXT keeps the file's dominant
+   * line ending.
+   */
+  public String getContent() {
+    if (!ready.get() || version == 0) return original;
+    return serialize();
+  }
+
+  /** Always serialises from the DOM (tests and diagnostics). */
+  String serialize() {
+    String s = (String) js("Skrib.serialize()");
+    if (s == null) return original;
+    return kind == Kind.TEXT && crlf ? s.replace("\n", "\r\n") : s;
+  }
+
+  public ReadOnlyBooleanProperty dirtyProperty() { return dirty.getReadOnlyProperty(); }
+
+  public long version() { return version; }
+
+  public void markSaved(long savedAt) {
+    savedVersion = Math.max(savedVersion, savedAt);
+    dirty.set(version != savedVersion);
+  }
+
+  public ReadOnlyIntegerProperty wordCountProperty() { return words.getReadOnlyProperty(); }
+
+  public void command(EditorCommand cmd) {
+    if (!ready.get()) return;
+    if (cmd == EditorCommand.LINK) {
+      promptLink();
+      return;
+    }
+    js("Skrib.cmd(" + GSON.toJson(cmd.name()) + ")");
+  }
+
+  public void showFind(boolean replace) {
+    findBar.setVisible(true);
+    findBar.setManaged(true);
+    replaceBox.setVisible(replace && !readOnly);
+    replaceBox.setManaged(replace && !readOnly);
+    findField.requestFocus();
+    findField.selectAll();
+    if (!findField.getText().isEmpty()) runFind(0);
+  }
+
+  public void setZoom(double z) { view.setZoom(Math.max(0.25, Math.min(5.0, z))); }
+
+  public double getZoom() { return view.getZoom(); }
+
+  public void scrollBy(double px) {
+    if (ready.get()) js("Skrib.scrollBy(" + Math.round(px) + ")");
+  }
+
+  public double scrollFraction() {
+    Object o = ready.get() ? js("Skrib.scrollFraction()") : null;
+    return o instanceof Number n ? n.doubleValue() : 0;
+  }
+
+  public boolean isAtEnd() {
+    return ready.get() && Boolean.TRUE.equals(js("Skrib.atEnd()"));
+  }
+
+  public void setDark(boolean dark) {
+    this.dark = dark;
+    if (pageLoaded) js("Skrib.setDark(" + dark + ")");
+  }
+
+  public void insertInternalLink(String target, String display) {
+    if (!ready.get() || readOnly || target == null || target.isBlank()) return;
+    String raw = "[[" + target.strip() + (display == null || display.isBlank() ? "" : "|" + display.strip()) + "]]";
+    js("Skrib.insertInternalLink(" + GSON.toJson(raw) + ")");
+  }
+
+  public boolean isReadOnly() { return readOnly; }
+
+  public ReadOnlyStringProperty bannerProperty() { return banner.getReadOnlyProperty(); }
+
+  public void focusEditor() {
+    view.requestFocus();
+    if (ready.get()) js("Skrib.focus()");
+  }
+
+  // ------------------------------------------------------------------ additional API
+  public Kind kind() { return kind; }
+
+  /** True if the loaded note contained scripts/embedded objects (shown read-only until enabled). */
+  public boolean hasActiveContent() { return activeContent; }
+
+  /** Host callback for the banner's "Edit anyway…" button (host should back up the note, then call enableEditingDespiteActiveContent). */
+  public void setOnEnableEditingRequested(Runnable r) {
+    onEnableEditingRequested = r;
+    bannerButton.setVisible(r != null);
+    bannerButton.setManaged(r != null);
+  }
+
+  /** Allow editing a note with active content; saving will drop the (never executed) active content. */
+  public void enableEditingDespiteActiveContent() {
+    if (!activeContent || !readOnly) return;
+    readOnly = false;
+    js("Skrib.setEditable(true)");
+    toolbar.setDisable(kind == Kind.TEXT);
+    setBanner("");
+  }
+
+  /** Copy an image file into the vault attachments (via the host) and insert it at the caret. */
+  public void insertImageFromFile(Path file) throws IOException {
+    String ext = extension(file.getFileName().toString());
+    if (!isImageExtension(ext)) throw new IOException("Not a supported image type: " + file.getFileName());
+    insertImageBytes(Files.readAllBytes(file), ext);
+  }
+
+  /** The WebView (tests, accessibility tooling). */
+  public WebView webView() { return view; }
+
+  // ------------------------------------------------------------------ internals
+  Object js(String script) {
+    if (!pageLoaded) return null;
+    return engine.executeScript(script);
+  }
+
+  private void reloadPage() {
+    pageLoaded = false;
+    ready.set(false);
+    String content = original;
+    Kind k = kind;
+    Path n = noteFile;
+    Path v = vaultRoot;
+    engine.load(pageUrl);
+    load(content, k, n, v);
+  }
+
+  private void onMessage(String data) {
+    if (data == null || !data.startsWith("skrib:")) return;
+    JsonObject m;
+    try {
+      m = JsonParser.parseString(data.substring(6)).getAsJsonObject();
+    } catch (RuntimeException e) {
+      return;
+    }
+    switch (m.get("t").getAsString()) {
+      case "input" -> {
+        version++;
+        dirty.set(version != savedVersion);
+      }
+      case "words" -> words.set(m.get("n").getAsInt());
+      case "error" -> LOG.warning("editor script error: " + m.get("msg").getAsString() + " (line " + m.get("line").getAsInt() + ")");
+      case "link" -> host.openInternalLink(m.get("target").getAsString());
+      case "ext" -> {
+        String url = m.get("url").getAsString().strip();
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")) host.openExternalLink(url);
+      }
+      case "suggest" -> {
+        int id = m.get("id").getAsInt();
+        List<String> items;
+        try {
+          items = host.suggestLinks(m.get("q").getAsString(), 12);
+        } catch (RuntimeException e) {
+          items = List.of();
+        }
+        js("Skrib.suggestions(" + id + "," + GSON.toJson(items == null ? List.of() : items) + ")");
+      }
+      case "cmd" -> {
+        if ("LINK".equals(m.get("c").getAsString())) Platform.runLater(this::promptLink);
+      }
+      default -> { }
+    }
+  }
+
+  private void setBanner(String text) {
+    banner.set(text);
+    bannerLabel.setText(text);
+    boolean show = !text.isEmpty();
+    bannerBox.setVisible(show);
+    bannerBox.setManaged(show);
+  }
+
+  private void onKeyPressed(KeyEvent e) {
+    host.onEditorKey(e);
+    if (e.isConsumed()) return;
+    if (e.getCode() == KeyCode.V && e.isShortcutDown() && !e.isAltDown() && kind == Kind.HTML && !readOnly && pasteImage()) {
+      e.consume();
+    }
+    if (e.getCode() == KeyCode.ESCAPE && findBar.isVisible()) {
+      hideFind();
+      e.consume();
+    }
+  }
+
+  /** Clipboard image or image files -> managed attachment. Returns true if handled. */
+  private boolean pasteImage() {
+    Clipboard cb = Clipboard.getSystemClipboard();
+    try {
+      if (cb.hasFiles()) {
+        boolean any = false;
+        for (File f : cb.getFiles()) {
+          if (isImageExtension(extension(f.getName()))) {
+            insertImageFromFile(f.toPath());
+            any = true;
+          }
+        }
+        if (any) return true;
+      }
+      if (cb.hasImage()) {
+        Image img = cb.getImage();
+        if (img != null) {
+          ByteArrayOutputStream out = new ByteArrayOutputStream();
+          ImageIO.write(SwingFXUtils.fromFXImage(img, null), "png", out);
+          insertImageBytes(out.toByteArray(), "png");
+          return true;
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      LOG.warning("image paste failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+      showError("The image could not be added: " + e.getMessage());
+      return true;
+    }
+    return false;
+  }
+
+  private void onDragOver(DragEvent e) {
+    if (kind == Kind.HTML && !readOnly && e.getDragboard().hasFiles()
+        && e.getDragboard().getFiles().stream().anyMatch(f -> isImageExtension(extension(f.getName())))) {
+      e.acceptTransferModes(TransferMode.COPY);
+      e.consume();
+    }
+  }
+
+  private void onDragDropped(DragEvent e) {
+    if (kind != Kind.HTML || readOnly || !e.getDragboard().hasFiles()) return;
+    boolean ok = false;
+    for (File f : e.getDragboard().getFiles()) {
+      if (!isImageExtension(extension(f.getName()))) continue;
+      try {
+        insertImageFromFile(f.toPath());
+        ok = true;
+      } catch (IOException ex) {
+        showError("The image could not be added: " + ex.getMessage());
+      }
+    }
+    e.setDropCompleted(ok);
+    e.consume();
+  }
+
+  private void insertImageBytes(byte[] data, String ext) throws IOException {
+    if (data.length > MAX_IMAGE_BYTES) throw new IOException("Image is larger than 25 MB.");
+    String rel = host.storeAttachment(noteFile, vaultRoot, data, ext);
+    String dataUri = "data:" + mime(ext) + ";base64," + Base64.getEncoder().encodeToString(data);
+    js("Skrib.insertImage(" + GSON.toJson(rel) + "," + GSON.toJson(dataUri) + ")");
+  }
+
+  /**
+   * Local images referenced by the note, resolved relative to the note's folder and restricted to
+   * the vault, as data: URIs keyed by the attribute value. Remote and out-of-vault images are not
+   * loaded (shown as placeholders) and are saved unchanged.
+   */
+  static Map<String, String> resolveImages(String html, Path noteFile, Path vaultRoot) {
+    Map<String, String> out = new LinkedHashMap<>();
+    if (noteFile == null || vaultRoot == null) return out;
+    Matcher m = IMG_SRC.matcher(html);
+    Path root = vaultRoot.toAbsolutePath().normalize();
+    Path dir = noteFile.toAbsolutePath().normalize().getParent();
+    while (m.find()) {
+      String raw = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
+      String src = decodeEntities(raw);
+      if (out.containsKey(src) || src.isBlank()) continue;
+      String lower = src.toLowerCase(Locale.ROOT);
+      if (lower.startsWith("data:") || lower.startsWith("http:") || lower.startsWith("https:") || lower.startsWith("//")) continue;
+      try {
+        Path p;
+        if (lower.startsWith("file:")) {
+          p = Paths.get(java.net.URI.create(src));
+        } else {
+          if (src.matches("^[a-zA-Z][a-zA-Z0-9+.-]*:.*") && !src.matches("^[a-zA-Z]:[\\\\/].*")) continue; // other schemes
+          String decoded = URLDecoder.decode(src.replace("+", "%2B"), StandardCharsets.UTF_8);
+          p = dir.resolve(decoded);
+        }
+        p = p.toAbsolutePath().normalize();
+        if (!p.startsWith(root) || !Files.isRegularFile(p) || Files.size(p) > MAX_IMAGE_BYTES) continue;
+        String ext = extension(p.getFileName().toString());
+        if (!isImageExtension(ext)) continue;
+        out.put(src, "data:" + mime(ext) + ";base64," + Base64.getEncoder().encodeToString(Files.readAllBytes(p)));
+      } catch (IOException | RuntimeException e) {
+        // unreadable or malformed: shown as a placeholder, saved unchanged
+      }
+    }
+    return out;
+  }
+
+  private static String decodeEntities(String s) {
+    return s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+  }
+
+  static boolean dominantCrlf(String s) {
+    int crlf = 0;
+    int lf = 0;
+    for (int i = 0; i < s.length(); i++) {
+      if (s.charAt(i) == '\n') {
+        if (i > 0 && s.charAt(i - 1) == '\r') crlf++;
+        else lf++;
+      }
+    }
+    return crlf > lf;
+  }
+
+  private static String extension(String name) {
+    int dot = name.lastIndexOf('.');
+    return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+  }
+
+  static boolean isImageExtension(String ext) {
+    return switch (ext) {
+      case "png", "jpg", "jpeg", "gif", "webp", "bmp" -> true;
+      default -> false;
+    };
+  }
+
+  private static String mime(String ext) {
+    return switch (ext) {
+      case "jpg", "jpeg" -> "image/jpeg";
+      case "gif" -> "image/gif";
+      case "webp" -> "image/webp";
+      case "bmp" -> "image/bmp";
+      default -> "image/png";
+    };
+  }
+
+  private void promptLink() {
+    if (!ready.get() || readOnly) return;
+    TextInputDialog d = new TextInputDialog();
+    d.setTitle("Insert link");
+    d.setHeaderText(null);
+    d.setContentText("Web address (https://…) or note title:");
+    if (getScene() != null) d.initOwner(getScene().getWindow());
+    Optional<String> r = d.showAndWait();
+    r.map(String::strip).filter(s -> !s.isEmpty()).ifPresent(s -> {
+      String lower = s.toLowerCase(Locale.ROOT);
+      if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")) {
+        js("Skrib.createLink(" + GSON.toJson(s) + ")");
+      } else {
+        String t = s.startsWith("[[") && s.endsWith("]]") ? s.substring(2, s.length() - 2) : s;
+        int bar = t.indexOf('|');
+        insertInternalLink(bar < 0 ? t : t.substring(0, bar), bar < 0 ? null : t.substring(bar + 1));
+      }
+      focusEditor();
+    });
+  }
+
+  private void showError(String msg) {
+    javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR, msg);
+    a.setHeaderText(null);
+    if (getScene() != null) a.initOwner(getScene().getWindow());
+    a.show();
+  }
+
+  // ------------------------------------------------------------------ chrome
+  private void buildToolbar() {
+    toolbar.getStyleClass().add("editor-toolbar");
+    toolbar.setPadding(new Insets(4, 6, 4, 6));
+    toolbar.setAlignment(Pos.CENTER_LEFT);
+    Object[][] buttons = {
+        {"B", "Bold (Ctrl+B)", EditorCommand.BOLD}, {"I", "Italic (Ctrl+I)", EditorCommand.ITALIC},
+        {"U", "Underline (Ctrl+U)", EditorCommand.UNDERLINE}, {"S", "Strikethrough", EditorCommand.STRIKE}, null,
+        {"H1", "Heading 1", EditorCommand.H1}, {"H2", "Heading 2", EditorCommand.H2}, {"H3", "Heading 3", EditorCommand.H3},
+        {"¶", "Paragraph", EditorCommand.PARAGRAPH}, null,
+        {"•", "Bulleted list", EditorCommand.BULLET_LIST}, {"1.", "Numbered list", EditorCommand.NUMBERED_LIST},
+        {"☑", "Checklist", EditorCommand.CHECKLIST}, {"❝", "Quote", EditorCommand.QUOTE},
+        {"{ }", "Code block", EditorCommand.CODE_BLOCK}, {"`", "Inline code", EditorCommand.INLINE_CODE},
+        {"▦", "Insert table", EditorCommand.TABLE}, {"—", "Horizontal line", EditorCommand.HR}, null,
+        {"Link", "Insert link (Ctrl+K)", EditorCommand.LINK}, null,
+        {"↶", "Undo (Ctrl+Z)", EditorCommand.UNDO}, {"↷", "Redo (Ctrl+Y)", EditorCommand.REDO},
+        {"⌫", "Clear formatting", EditorCommand.CLEAR_FORMAT},
+    };
+    for (Object[] b : buttons) {
+      if (b == null) {
+        Region sep = new Region();
+        sep.getStyleClass().add("editor-separator");
+        sep.setMinWidth(8);
+        toolbar.getChildren().add(sep);
+        continue;
+      }
+      EditorCommand c = (EditorCommand) b[2];
+      toolbar.getChildren().add(button((String) b[0], (String) b[1], () -> command(c)));
+    }
+    toolbar.getChildren().add(button("Image…", "Insert image from file", this::chooseImage));
+    Region grow = new Region();
+    HBox.setHgrow(grow, Priority.ALWAYS);
+    toolbar.getChildren().addAll(grow, button("Find", "Find and replace", () -> showFind(true)));
+  }
+
+  private Button button(String text, String tip, Runnable action) {
+    Button b = new Button(text);
+    b.getStyleClass().add("editor-button");
+    b.setMnemonicParsing(false);
+    b.setTooltip(new Tooltip(tip));
+    b.setAccessibleText(tip);
+    b.setOnAction(e -> {
+      action.run();
+      if (!findBar.isVisible() || !"Find".equals(text)) focusEditor();
+    });
+    return b;
+  }
+
+  private void chooseImage() {
+    if (readOnly || kind != Kind.HTML) return;
+    FileChooser fc = new FileChooser();
+    fc.setTitle("Insert image");
+    fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("Images", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.bmp"));
+    File f = fc.showOpenDialog(getScene() == null ? null : getScene().getWindow());
+    if (f == null) return;
+    try {
+      insertImageFromFile(f.toPath());
+    } catch (IOException e) {
+      showError("The image could not be added: " + e.getMessage());
+    }
+  }
+
+  private void buildBanner() {
+    bannerBox.getStyleClass().add("editor-banner");
+    bannerBox.setPadding(new Insets(6, 10, 6, 10));
+    bannerBox.setAlignment(Pos.CENTER_LEFT);
+    bannerLabel.setWrapText(true);
+    HBox.setHgrow(bannerLabel, Priority.ALWAYS);
+    bannerButton.setOnAction(e -> {
+      if (onEnableEditingRequested != null) onEnableEditingRequested.run();
+    });
+    bannerButton.setVisible(false);
+    bannerButton.setManaged(false);
+    bannerBox.getChildren().addAll(bannerLabel, bannerButton);
+    bannerBox.setVisible(false);
+    bannerBox.setManaged(false);
+  }
+
+  private void buildFindBar() {
+    findBar.getStyleClass().add("editor-findbar");
+    findBar.setPadding(new Insets(4, 6, 4, 6));
+    findBar.setAlignment(Pos.CENTER_LEFT);
+    findField.setPromptText("Find");
+    findField.setAccessibleText("Find in note");
+    findField.setPrefColumnCount(18);
+    replaceField.setPromptText("Replace with");
+    replaceField.setAccessibleText("Replace with");
+    replaceField.setPrefColumnCount(14);
+    findCount.getStyleClass().add("editor-find-count");
+    findField.textProperty().addListener((o, a, b) -> runFind(0));
+    findField.setOnKeyPressed(e -> {
+      if (e.getCode() == KeyCode.ENTER) runFind(e.isShiftDown() ? -1 : 1);
+      if (e.getCode() == KeyCode.ESCAPE) hideFind();
+    });
+    replaceField.setOnKeyPressed(e -> {
+      if (e.getCode() == KeyCode.ENTER) replaceCurrent();
+      if (e.getCode() == KeyCode.ESCAPE) hideFind();
+    });
+    Button prev = button("↑", "Previous match (Shift+Enter)", () -> runFind(-1));
+    Button next = button("↓", "Next match (Enter)", () -> runFind(1));
+    Button rep = button("Replace", "Replace this match", this::replaceCurrent);
+    Button all = button("Replace all", "Replace all matches", this::replaceAll);
+    Button close = button("✕", "Close (Esc)", this::hideFind);
+    for (Button b : List.of(prev, next, rep, all, close)) b.setOnAction(null);
+    prev.setOnAction(e -> runFind(-1));
+    next.setOnAction(e -> runFind(1));
+    rep.setOnAction(e -> replaceCurrent());
+    all.setOnAction(e -> replaceAll());
+    close.setOnAction(e -> hideFind());
+    replaceBox.getChildren().addAll(replaceField, rep, all);
+    Region grow = new Region();
+    HBox.setHgrow(grow, Priority.ALWAYS);
+    findBar.getChildren().addAll(findField, findCount, prev, next, replaceBox, grow, close);
+    hideFind();
+  }
+
+  private void hideFind() {
+    boolean wasVisible = findBar.isVisible();
+    findBar.setVisible(false);
+    findBar.setManaged(false);
+    if (wasVisible && ready.get()) focusEditor();
+  }
+
+  /** @return {count, index} of the find state after the operation */
+  int[] runFind(int dir) {
+    if (!ready.get()) return new int[] {0, 0};
+    String q = findField.getText();
+    return showCount((String) js("Skrib.find(" + GSON.toJson(q) + "," + dir + ")"));
+  }
+
+  int[] replaceCurrent() {
+    if (!ready.get() || readOnly) return new int[] {0, 0};
+    return showCount((String) js("Skrib.replace(" + GSON.toJson(findField.getText()) + "," + GSON.toJson(replaceField.getText()) + ")"));
+  }
+
+  int[] replaceAll() {
+    if (!ready.get() || readOnly) return new int[] {0, 0};
+    return showCount((String) js("Skrib.replaceAll(" + GSON.toJson(findField.getText()) + "," + GSON.toJson(replaceField.getText()) + ")"));
+  }
+
+  private int[] showCount(String json) {
+    if (json == null) return new int[] {0, 0};
+    JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+    int count = o.get("count").getAsInt();
+    int index = o.get("index").getAsInt();
+    String q = findField.getText();
+    if (o.has("replaced")) findCount.setText(o.get("replaced").getAsInt() + " replaced");
+    else findCount.setText(q.isEmpty() ? "" : count == 0 ? "No matches" : index + " of " + count);
+    return new int[] {count, index};
+  }
+
+  // test hooks
+  TextField findField() { return findField; }
+
+  TextField replaceField() { return replaceField; }
+
+  Label findCountLabel() { return findCount; }
+
+  HBox toolbar() { return toolbar; }
+
+}
