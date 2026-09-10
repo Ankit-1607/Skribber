@@ -1,0 +1,158 @@
+/* Skrib editor document styles (local only, no web fonts). Light by default; html.dark for dark. */
+:root {
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --code-bg: #f3f4f6;
+  --quote: #59636e;
+  --link: #0a58ca;
+  --link-bg: #e7f0ff;
+  --sel: #b6d4fe;
+  --suggest-bg: #ffffff;
+  --suggest-active: #e7f0ff;
+}
+html.dark {
+  --bg: #1e1f22;
+  --fg: #e3e5e8;
+  --muted: #a3a9b1;
+  --border: #3d4148;
+  --code-bg: #2b2d31;
+  --quote: #a3a9b1;
+  --link: #8ab4ff;
+  --link-bg: #26324a;
+  --sel: #3b5a8a;
+  --suggest-bg: #2b2d31;
+  --suggest-active: #26324a;
+}
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+}
+body {
+  font-family: "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Sans", Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+}
+::selection { background: var(--sel); }
+.doc, .text {
+  box-sizing: border-box;
+  min-height: 100%;
+  width: 100%;
+  padding: 18px 28px 40vh 28px; /* generous bottom padding: the last line can scroll to mid-view */
+  outline: none;
+  overflow-wrap: break-word;
+}
+.text {
+  display: block;
+  border: 0;
+  resize: none;
+  overflow: hidden;            /* the window scrolls, the textarea grows with its content */
+  background: var(--bg);
+  color: var(--fg);
+  font-family: Consolas, "Cascadia Mono", "Segoe UI Emoji", monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  tab-size: 4;
+  white-space: pre-wrap;
+}
+.text[hidden], .doc[hidden] { display: none; }
+/* per-block direction detection (RTL paragraphs) without changing the saved markup */
+.doc p, .doc div, .doc li, .doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6, .doc blockquote, .doc td, .doc th {
+  unicode-bidi: plaintext;
+}
+.doc h1 { font-size: 1.8em; margin: 0.6em 0 0.3em; }
+.doc h2 { font-size: 1.45em; margin: 0.6em 0 0.3em; }
+.doc h3 { font-size: 1.2em; margin: 0.6em 0 0.3em; }
+.doc p { margin: 0.35em 0; }
+.doc blockquote {
+  margin: 0.5em 0;
+  padding: 0.2em 1em;
+  border-left: 3px solid var(--border);
+  color: var(--quote);
+}
+.doc pre {
+  background: var(--code-bg);
+  padding: 0.6em 0.8em;
+  border-radius: 4px;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 0.92em;
+  white-space: pre-wrap;
+}
+.doc code {
+  background: var(--code-bg);
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 0.92em;
+}
+.doc pre code { background: none; padding: 0; }
+.doc table { border-collapse: collapse; margin: 0.5em 0; }
+.doc td, .doc th { border: 1px solid var(--border); padding: 4px 8px; min-width: 3em; vertical-align: top; }
+.doc th { background: var(--code-bg); font-weight: 600; }
+.doc hr { border: 0; border-top: 1px solid var(--border); margin: 1em 0; }
+.doc img { max-width: 100%; height: auto; }
+.doc img.skrib-blocked { min-width: 2em; min-height: 1.2em; outline: 1px dashed var(--border); }
+.doc a { color: var(--link); text-decoration: underline; cursor: pointer; }
+/* checklists: <ul class="checklist"><li data-checked="true|false"> */
+.doc ul.checklist { list-style: none; padding-left: 0.4em; }
+.doc ul.checklist > li { position: relative; padding-left: 1.7em; }
+.doc ul.checklist > li::before {
+  content: "";
+  position: absolute;
+  left: 0.1em;
+  top: 0.28em;
+  width: 0.95em;
+  height: 0.95em;
+  border: 1.5px solid var(--muted);
+  border-radius: 3px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.doc ul.checklist > li[data-checked="true"]::before {
+  background: var(--link);
+  border-color: var(--link);
+}
+.doc ul.checklist > li[data-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0.42em;
+  top: 0.38em;
+  width: 0.25em;
+  height: 0.55em;
+  border: solid var(--bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.doc ul.checklist > li[data-checked="true"] { color: var(--muted); text-decoration: line-through; }
+/* internal link decoration (removed on save) */
+.skrib-link {
+  color: var(--link);
+  background: var(--link-bg);
+  border-radius: 3px;
+  padding: 0 1px;
+  cursor: pointer;
+}
+.suggest {
+  position: absolute;
+  z-index: 10;
+  min-width: 14em;
+  max-width: 28em;
+  max-height: 14em;
+  overflow-y: auto;
+  background: var(--suggest-bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+  padding: 3px 0;
+}
+.suggest[hidden] { display: none; }
+.suggest div { padding: 3px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest div.active { background: var(--suggest-active); }
+.suggest .empty { color: var(--muted); cursor: default; }
