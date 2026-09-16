@@ -83,6 +83,7 @@ import skrib.ui.Dialogs;
 import skrib.ui.SettingsDialog;
 import skrib.ui.main.CommandPalette;
 import skrib.ui.main.EditorFactory;
+import skrib.ui.main.EditorView;
 import skrib.ui.main.GestureController;
 import skrib.ui.main.GestureController.UiContext;
 import skrib.ui.main.Icons;
@@ -975,7 +976,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   }
 
   private NoteTab createTab(Workspace.Vault v, Path file) {
-    NoteTab tab = new NoteTab(v, file, EditorFactory.create(editorHost()), vaultColor(v));
+    NoteTab[] ref = new NoteTab[1];
+    EditorView view = EditorFactory.create(editorHost(v, () -> ref[0]));
+    NoteTab tab = new NoteTab(v, file, view, vaultColor(v));
+    ref[0] = tab;
+    if (view instanceof skrib.ui.main.NoteEditorView nev) {
+      nev.editor().setOnEnableEditingRequested(() -> enableEditingDespiteActiveContent(tab, nev));
+    }
     tab.editor().setDark(theme.isDark());
     tab.editor().setZoom(settings().zoom);
     tab.editor().dirtyProperty().addListener((o, a, dirty) -> {
@@ -994,10 +1001,164 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     return tab;
   }
 
-  private skrib.ui.main.EditorFactory.Host editorHost() {
-    return new skrib.ui.main.EditorFactory.Host() {
-      @Override public Stage stage() { return stage; }
+  private skrib.editor.EditorHost editorHost(Workspace.Vault v, java.util.function.Supplier<NoteTab> tab) {
+    return new skrib.editor.EditorHost() {
+      @Override public String storeAttachment(Path noteFile, Path vaultRoot, byte[] data, String extension) throws IOException {
+        String ref = skrib.notes.Attachments.store(vaultRoot, noteFile, data, extension);
+        flash("Image saved to " + v.name() + " › " + skrib.notes.Attachments.FOLDER);
+        return ref;
+      }
+
+      @Override public List<String> suggestLinks(String prefix, int limit) {
+        return linkSuggestions(prefix, v, limit);
+      }
+
+      @Override public void openInternalLink(String rawTarget) {
+        openLink(rawTarget, tab.get());
+      }
+
+      @Override public void openExternalLink(String url) {
+        openExternal(url);
+      }
     };
+  }
+
+  /** The note contains scripts/embedded objects: editing removes them, so back up first and ask. */
+  private void enableEditingDespiteActiveContent(NoteTab t, skrib.ui.main.NoteEditorView nev) {
+    if (!Dialogs.confirm(stage, "Edit note with active content", "\"" + t.title() + "\" contains scripts or embedded objects that "
+        + "Skrib never runs. If you edit it, saving will remove that active content.\n\nA backup of the current file is made first "
+        + "(File › Restore current note from backup…).", "Back up and edit")) return;
+    ioThen(() -> context.notes().backups().backupIfDue(t.vault().root(), t.file(), true), b -> {
+      nev.editor().enableEditingDespiteActiveContent();
+      flash("Backup made — editing enabled");
+    }, "Could not back up the note, so editing stays disabled.", null);
+  }
+
+  // ---- links (title-based resolution; see docs/LINKS.md)
+  /** Titles for [[ autocomplete: same vault first, prefix before substring. */
+  List<String> linkSuggestions(String prefix, Workspace.Vault from, int limit) {
+    String q = prefix == null ? "" : prefix.strip().toLowerCase(Locale.ROOT);
+    List<String> starts = new ArrayList<>();
+    List<String> contains = new ArrayList<>();
+    List<Workspace.Vault> order = new ArrayList<>(workspace.vaults());
+    order.remove(from);
+    order.add(0, from);
+    Set<String> seen = new HashSet<>();
+    for (Workspace.Vault v : order) {
+      VaultState st = vaultStates.get(v.key());
+      if (st == null) continue;
+      for (Path p : st.notes) {
+        String title = NoteFiles.title(p.getFileName().toString());
+        String shown = v == from ? title : v.name() + ":" + title;
+        if (!seen.add(shown.toLowerCase(Locale.ROOT))) continue;
+        String t = title.toLowerCase(Locale.ROOT);
+        if (t.startsWith(q)) starts.add(shown);
+        else if (t.contains(q)) contains.add(shown);
+      }
+    }
+    starts.addAll(contains);
+    return starts.size() > limit ? starts.subList(0, limit) : starts;
+  }
+
+  /** Parsed [[raw]] link: optional vault, target path/title, optional heading and display text. */
+  record LinkTarget(String vault, String target, String heading) {
+    static LinkTarget parse(String raw) {
+      String s = raw == null ? "" : raw;
+      int bar = s.indexOf('|');
+      if (bar >= 0) s = s.substring(0, bar);
+      String heading = null;
+      int hash = s.indexOf('#');
+      if (hash >= 0) {
+        heading = s.substring(hash + 1).strip();
+        s = s.substring(0, hash);
+      }
+      String vault = null;
+      int colon = s.indexOf(':');
+      if (colon > 0) {
+        vault = s.substring(0, colon).strip();
+        s = s.substring(colon + 1);
+      }
+      return new LinkTarget(vault, s.strip(), heading);
+    }
+  }
+
+  /** Resolve a link to existing notes (several = ambiguous, best first). */
+  List<Path> resolveLink(LinkTarget lt, Workspace.Vault fromVault, Path fromFile) {
+    Workspace.Vault v = lt.vault() == null ? fromVault : workspace.byName(lt.vault()).orElse(null);
+    if (v == null || lt.target().isEmpty()) return List.of();
+    VaultState st = vaultStates.get(v.key());
+    if (st == null) return List.of();
+    String want = lt.target().replace('\\', '/').toLowerCase(Locale.ROOT);
+    boolean pathQualified = want.contains("/");
+    List<Path> hits = new ArrayList<>();
+    for (Path p : st.notes) {
+      String rel = v.root().relativize(Workspace.canonical(p)).toString().replace('\\', '/');
+      String relNoExt = rel.substring(0, rel.length() - (p.getFileName().toString().length() - NoteFiles.title(p.getFileName().toString()).length()));
+      boolean match = pathQualified ? relNoExt.equalsIgnoreCase(want) || rel.equalsIgnoreCase(want)
+          : NoteFiles.title(p.getFileName().toString()).equalsIgnoreCase(lt.target()) || p.getFileName().toString().equalsIgnoreCase(lt.target());
+      if (match) hits.add(p);
+    }
+    Path folder = fromFile == null ? null : fromFile.getParent();
+    hits.sort(java.util.Comparator.<Path>comparingInt(p -> folder != null && Workspace.key(Workspace.canonical(p).getParent()).equals(Workspace.key(folder)) ? 0 : 1)
+        .thenComparingInt(p -> v.root().relativize(Workspace.canonical(p)).getNameCount()).thenComparing(Path::toString));
+    return hits;
+  }
+
+  /** Open the note an internal link points to; offer to create it (explicit confirmation) if missing. */
+  void openLink(String raw, NoteTab from) {
+    LinkTarget lt = LinkTarget.parse(raw);
+    Workspace.Vault fromVault = from != null ? from.vault() : workspace.active().orElse(null);
+    if (fromVault == null) return;
+    if (lt.vault() != null && workspace.byName(lt.vault()).isEmpty()) {
+      Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + lt.vault() + "\", which is not open.\n\n"
+          + "Open that vault (Vault › Open Vault…) to follow the link.");
+      return;
+    }
+    List<Path> hits = resolveLink(lt, fromVault, from != null ? from.file() : null);
+    if (!hits.isEmpty()) {
+      if (hits.size() > 1) flash(hits.size() + " notes are called \"" + lt.target() + "\" — opened the closest; use [[folder/" + lt.target() + "]] to be exact");
+      openNote(hits.get(0));
+      return;
+    }
+    Workspace.Vault target = lt.vault() == null ? fromVault : workspace.byName(lt.vault()).get();
+    if (!target.status().usable() || target.status() == Workspace.Status.READ_ONLY) {
+      Dialogs.info(stage, "Link target missing", "No note \"" + lt.target() + "\" exists in " + target.name() + ".");
+      return;
+    }
+    String title = lt.target().contains("/") ? lt.target().substring(lt.target().lastIndexOf('/') + 1) : lt.target();
+    Optional<String> problem = NoteFiles.validateName(title);
+    if (problem.isPresent()) {
+      Dialogs.error(stage, "Cannot create note", "\"" + title + "\" is not a valid note name: " + problem.get());
+      return;
+    }
+    Path dir = lt.target().contains("/") ? target.root().resolve(lt.target().substring(0, lt.target().lastIndexOf('/')))
+        : (from != null && from.vault() == target ? from.file().getParent() : target.root());
+    if (!NoteFiles.isInside(target.root(), dir.resolve(title + ".html")) ) {
+      Dialogs.error(stage, "Cannot create note", "The link points outside the vault.");
+      return;
+    }
+    if (!Dialogs.confirm(stage, "Create linked note", "No note \"" + lt.target() + "\" exists yet.\n\nCreate \"" + title + ".html\" in "
+        + target.name() + (dir.equals(target.root()) ? "" : " › " + target.root().relativize(dir).toString().replace('\\', '/')) + "?", "Create note")) return;
+    ioThen(() -> {
+      Files.createDirectories(dir);
+      return NoteFiles.createNote(dir, title, EMPTY_NOTE);
+    }, created -> {
+      scanVault(target, created);
+      openNote(created);
+    }, "The note could not be created.", null);
+  }
+
+  private void openExternal(String url) {
+    String lower = url == null ? "" : url.toLowerCase(Locale.ROOT);
+    if (!(lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:"))) return;
+    if (!Dialogs.confirm(stage, "Open link", "Open this link in your browser or mail program?\n\n" + url, "Open")) return;
+    CompletableFuture.runAsync(() -> {
+      try {
+        java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
+      } catch (Exception e) {
+        LOG.warning("cannot open external link: " + e.getClass().getSimpleName());
+      }
+    });
   }
 
   private void onTabSelected(NoteTab t) {
