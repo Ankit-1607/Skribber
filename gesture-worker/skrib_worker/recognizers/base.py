@@ -10,7 +10,7 @@ register it in ``skrib_worker.recognizers.create``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
@@ -39,6 +39,10 @@ class Candidate:
     confidence: float  # in [0, 1]
     margin: float = 1.0  # confidence minus best competing class
     value: float = 0.0  # continuous control value in [-1, 1]
+    # additive per-gesture payload published with the event (e.g. pinch_pan dx/dy)
+    extra: Optional[dict] = field(default=None, compare=False, hash=False)
+    # diagnostics only (never published as-is): e.g. {"motion_start": t_ms, "motion_peak": t_ms}
+    meta: Optional[dict] = field(default=None, compare=False, hash=False)
 
 
 class Recognizer:

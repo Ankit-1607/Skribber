@@ -33,6 +33,10 @@ BUILTIN_EXPECTED = {
     "swipe_left": ["swipe_left"], "swipe_right": ["swipe_right"], "swipe_with_return": ["swipe_left"],
     "scroll_up": ["scroll_up"], "scroll_down": ["scroll_down"], "scroll_hand_lost": ["scroll_up"], "idle": [],
     "demo": ["swipe_left", "swipe_right", "scroll_up", "scroll_down"],
+    "relaxed_swipe_left": ["swipe_left"], "relaxed_swipe_right": ["swipe_right"],
+    "pinch_pan": [],  # continuous pan is not scored by this evaluator (see skrib_ml.gesture_eval)
+    "select": ["select"], "pause_toggle": ["pause_toggle"],
+    "vocabulary": ["swipe_left", "swipe_right", "scroll_up", "select", "pause_toggle"],
 }
 
 
@@ -77,11 +81,11 @@ def run_session(recognizer, policy: GesturePolicy, frames) -> list[tuple[int, st
         for ev in policy.update(t, hand is not None, cands, getattr(recognizer, "last_speed", 0.0)):
             if ev.phase == "trigger":
                 out.append((t, ev.gesture))
-            elif ev.phase == "start":
+            elif ev.phase == "start" and ev.gesture == "scroll":
                 scroll_start, scroll_peak = t, ev.value
-            elif ev.phase == "update" and abs(ev.value) > abs(scroll_peak):
+            elif ev.phase == "update" and ev.gesture == "scroll" and abs(ev.value) > abs(scroll_peak):
                 scroll_peak = ev.value
-            elif ev.phase == "end" and scroll_start is not None:
+            elif ev.phase == "end" and ev.gesture == "scroll" and scroll_start is not None:
                 if abs(scroll_peak) > 0.05:
                     out.append((scroll_start, "scroll_up" if scroll_peak > 0 else "scroll_down"))
                 scroll_start, scroll_peak = None, 0.0

@@ -32,3 +32,30 @@ tests cover every combination.
 | Date | Camera | Checks run | Result | Notes |
 |---|---|---|---|---|
 | — | — | — | not yet run | No camera session was possible in the automated environment |
+
+## Gestures
+
+Run these after changing gesture code or thresholds (default sensitivity, camera at desk distance
+~50–70 cm unless stated). Enable *preview* in the practice dialog to see the detected pose. For
+latency checks, log the `t_frame` and `lat` fields of `gesture` events (docs/PROTOCOL.md). Record
+pass counts, not just pass/fail. Synthetic expectations: docs/reports/gesture_eval_synthetic.md.
+
+| # | Action | Expected |
+|---|---|---|
+| G1 | 10 swipes towards your left with a **relaxed** hand (fingers loosely open, not spread), then 10 towards your right | ≥ 9/10 each direction fire the matching swipe once; the return movement never fires the opposite swipe |
+| G2 | Repeat G1 sitting close (~35 cm) and far (~1 m) from the camera | Same as G1 |
+| G3 | Talk for 3 minutes with natural hand gesticulation in view, then type for 3 minutes with hands in view | ≤ 1 swipe in total; no select / pause_toggle; no pan |
+| G4 | Hold a pen in a writing grip and move the hand around for 2 minutes; pick up and drink from a cup | No pinch_pan, no select |
+| G5 | Two fingers up, move up and down; then drop the hand out of view mid-scroll | Scroll follows the hand; scrolling stops **immediately** on release and on hand loss (no coasting) |
+| G6 | Pinch, hold ~0.2 s, move in a circle, release | pinch_pan follows the movement in the right direction (+x your right, +y down) and stops on release; no select at the release |
+| G7 | 10× pinch, hold still ~0.5 s, release | ≥ 9/10 select; 10 quick pinch taps (< 0.2 s) give no select |
+| G8 | Open palm still ~1 s, then close into a fist and hold; repeat while paused | pause_toggle once per sequence, also while paused; waving or a brief palm then fist does not toggle |
+| G9 | During G1, collect `lat` from 20 swipe events (camera input) | Report p50/p95 of `detect_ms`, `queue_ms`, `total_ms` and the app's own arrival → action delay. Compare with docs/reports/gesture_latency.md (modelled worker-side ~190 ms p50) |
+| G10 | Dim light / backlight (window behind you): repeat G1 and G7 five times each | Note recall; no extra false activations compared with G3 |
+| G11 | Camera forced to 15 fps (if the driver allows it): repeat G1 | Swipes still fire (time-based thresholds) |
+
+### Gesture results log
+
+| Date | Camera | Checks run | Result | Notes |
+|---|---|---|---|---|
+| — | — | G1–G11 | not yet run | Synthetic only so far (no camera in the automated environment) |

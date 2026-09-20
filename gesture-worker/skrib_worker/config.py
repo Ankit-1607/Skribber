@@ -58,7 +58,7 @@ class KinematicConfig:
     # frame-to-frame palm speed above this is physically implausible for a hand and means a
     # tracking discontinuity (re-acquisition, switch to another hand): motion history is reset
     max_plausible_speed: float = 45.0
-    max_gap_ms: int = 120  # tracking dropouts up to this long do not break a stroke
+    max_gap_ms: int = 120  # tracking dropouts up to this long (and >= ~2 frame intervals) do not break a stroke
     swipe_dominance: float = 2.0  # |dx| / |dy|
     swipe_open_palm_ratio: float = 0.7  # fraction of window samples with open palm
     # onset check: a swipe starts from relative rest. Net palm speed over the swipe_pre_ms
@@ -66,11 +66,46 @@ class KinematicConfig:
     # are already moving when the stroke window begins (measured: main false-trigger source).
     swipe_pre_ms: int = 150
     swipe_onset_ratio: float = 0.4
+    swipe_pre_max_ratio: float = 0.45  # max span speed in the pre-window < ratio * peak (rejects oscillation turnarounds)
+    # tracking-jump guard independent of absolute speed: a real stroke spreads its displacement
+    # over several frames (even at 15 fps); one frame step carrying > ratio of it is a jump
+    swipe_max_step_ratio: float = 0.8
+    swipe_origin_ms: int = 100  # stroke displacement is measured from the position this long before the onset
     # scroll (continuous joystick)
     scroll_dead_zone: float = 0.25  # hand units around the anchor
     scroll_full_scale: float = 1.25  # offset (beyond dead zone) mapping to |value| == 1
     scroll_smoothing: float = 0.35  # EMA alpha in (0, 1]; higher = more responsive
     finger_extension_ratio: float = 1.15
+    # relaxed swipes: a relaxed / partially curled hand (>= 3 fingers incl. index loosely
+    # extended, tip/PIP ratio > relaxed_extension_ratio) counts like an open palm
+    relaxed_swipe: bool = True
+    relaxed_extension_ratio: float = 1.0
+    # speed is measured over at least this time span (frame-rate independent smoothing)
+    speed_span_ms: int = 60
+    # pinch (thumb tip on index tip, index not curled): hysteresis on/off in hand units
+    pinch_on_ratio: float = 0.35
+    pinch_off_ratio: float = 0.55
+    pinch_min_reach: float = 0.4  # index tip >= this far from its MCP (rejects fists)
+    pinch_release_ms: int = 60  # pinch must be released this long to count (flicker tolerance)
+    pinch_point_smoothing: float = 0.4  # EMA alpha for the pinch point (fingertip jitter)
+    # pinch_pan: the pinch is first held still (drift <= pan_arm_drift for pan_arm_ms: arming),
+    # then moving the pinch point beyond pan_dead_zone faster than pan_start_speed starts panning
+    pan_arm_ms: int = 150
+    pan_arm_drift: float = 0.2
+    pan_arm_speed: float = 1.6  # path speed of the pinch point while arming (hand units / s)
+    pan_max_start_ms: int = 1500  # pan must start within this time of the pinch onset (0 = no limit): a long still pinch is a grip
+    pan_dead_zone: float = 0.25
+    pan_start_speed: float = 1.5  # hand units / s (slow idle drift of a pen grip does not pan)
+    pan_smoothing: float = 0.5  # EMA alpha for dx/dy
+    # select: a still pinch held >= select_hold_ms, then released (never after a pan)
+    select_hold_ms: int = 350
+    select_max_drift: float = 0.3  # max pinch-point drift (hand units) during the hold
+    # pause_toggle: open palm held still >= pause_palm_hold_ms, then closed into a fist within
+    # pause_grab_window_ms, fist held still >= pause_fist_ms
+    pause_palm_hold_ms: int = 900
+    pause_grab_window_ms: int = 450
+    pause_fist_ms: int = 400
+    pause_max_speed: float = 0.8  # "still" (hand units / s)
 
 
 @dataclass
@@ -79,6 +114,7 @@ class GestureRule:
     min_confidence: float = 0.7
     min_margin: float = 0.15
     min_frames: int = 1  # consecutive consistent frames before ACTIVE
+    min_ms: int = 0  # AND the candidate must have been consistent this long (frame-rate independent)
     cooldown_ms: int = 600
     repeat_ms: int = 0  # >0: re-trigger while held (discrete only)
 
@@ -87,7 +123,11 @@ def _default_rules() -> dict[str, GestureRule]:
     return {
         "swipe_left": GestureRule(min_frames=1, cooldown_ms=700),
         "swipe_right": GestureRule(min_frames=1, cooldown_ms=700),
-        "scroll": GestureRule(min_frames=4, cooldown_ms=150, min_margin=0.0),
+        # continuous holds are time-based (min_ms) so behaviour does not depend on the frame rate
+        "scroll": GestureRule(min_frames=2, min_ms=100, cooldown_ms=150, min_margin=0.0),
+        "pinch_pan": GestureRule(min_frames=1, min_ms=0, cooldown_ms=150, min_margin=0.0),
+        "select": GestureRule(min_frames=1, cooldown_ms=600, min_confidence=0.8),
+        "pause_toggle": GestureRule(min_frames=1, cooldown_ms=1500, min_confidence=0.8),
         # legacy static-pose classes (only produced by the legacy recognizer)
         "next_note": GestureRule(min_frames=6, cooldown_ms=900),
         "prev_note": GestureRule(min_frames=6, cooldown_ms=900),
@@ -105,8 +145,10 @@ class PolicyConfig:
     neutral_speed: float = 1.2  # hand-units/s considered "neutral"
     return_suppress_ms: int = 900  # opposite swipe within this window is a return stroke
     tracking_loss_ms: int = 120  # tolerated gap before treating the hand as lost
+    release_grace_ms: int = 60  # continuous gesture: pose released this long -> `end` (value 0 is sent at once)
     scroll_update_hz: float = 20.0  # max rate of scroll update events
     scroll_min_delta: float = 0.03  # only send updates when value changes by this much
+    pan_min_delta: float = 0.02  # pinch_pan: send updates when dx/dy change by this much (hand units)
     rules: dict[str, GestureRule] = field(default_factory=_default_rules)
 
 
@@ -219,14 +261,40 @@ def validate(cfg: WorkerConfig) -> list[str]:
     _check_range(p, "kinematic.scroll_dead_zone", k.scroll_dead_zone, 0.0, 2.0)
     _check_range(p, "kinematic.scroll_full_scale", k.scroll_full_scale, 0.1, 5.0)
     _check_range(p, "kinematic.scroll_smoothing", k.scroll_smoothing, 0.01, 1.0)
+    _check_range(p, "kinematic.relaxed_extension_ratio", k.relaxed_extension_ratio, 0.8, k.finger_extension_ratio)
+    _check_range(p, "kinematic.speed_span_ms", k.speed_span_ms, 0, 300)
+    _check_range(p, "kinematic.pinch_on_ratio", k.pinch_on_ratio, 0.05, 1.0)
+    _check_range(p, "kinematic.pinch_off_ratio", k.pinch_off_ratio, k.pinch_on_ratio, 1.5)
+    _check_range(p, "kinematic.pinch_min_reach", k.pinch_min_reach, 0.0, 1.5)
+    _check_range(p, "kinematic.pinch_release_ms", k.pinch_release_ms, 0, 500)
+    _check_range(p, "kinematic.pan_dead_zone", k.pan_dead_zone, 0.0, 2.0)
+    _check_range(p, "kinematic.pan_max_start_ms", k.pan_max_start_ms, 0, 10000)
+    _check_range(p, "kinematic.pinch_point_smoothing", k.pinch_point_smoothing, 0.01, 1.0)
+    _check_range(p, "kinematic.pan_arm_ms", k.pan_arm_ms, 0, 2000)
+    _check_range(p, "kinematic.pan_arm_drift", k.pan_arm_drift, 0.0, 2.0)
+    _check_range(p, "kinematic.pan_arm_speed", k.pan_arm_speed, 0.0, 20.0)
+    _check_range(p, "kinematic.swipe_pre_max_ratio", k.swipe_pre_max_ratio, 0.05, 2.0)
+    _check_range(p, "kinematic.pan_start_speed", k.pan_start_speed, 0.0, 20.0)
+    _check_range(p, "kinematic.swipe_origin_ms", k.swipe_origin_ms, 0, 400)
+    _check_range(p, "kinematic.swipe_max_step_ratio", k.swipe_max_step_ratio, 0.3, 1.0)
+    _check_range(p, "kinematic.pan_smoothing", k.pan_smoothing, 0.01, 1.0)
+    _check_range(p, "kinematic.select_hold_ms", k.select_hold_ms, 100, 3000)
+    _check_range(p, "kinematic.select_max_drift", k.select_max_drift, 0.0, 2.0)
+    _check_range(p, "kinematic.pause_palm_hold_ms", k.pause_palm_hold_ms, 300, 5000)
+    _check_range(p, "kinematic.pause_grab_window_ms", k.pause_grab_window_ms, 50, 2000)
+    _check_range(p, "kinematic.pause_fist_ms", k.pause_fist_ms, 50, 3000)
+    _check_range(p, "kinematic.pause_max_speed", k.pause_max_speed, 0.1, 5.0)
     pol = cfg.policy
     _check_range(p, "policy.sensitivity", pol.sensitivity, 0.5, 2.0)
     _check_range(p, "policy.scroll_update_hz", pol.scroll_update_hz, 1.0, 60.0)
     _check_range(p, "policy.tracking_loss_ms", pol.tracking_loss_ms, 0, 2000)
+    _check_range(p, "policy.pan_min_delta", pol.pan_min_delta, 0.0, 1.0)
+    _check_range(p, "policy.release_grace_ms", pol.release_grace_ms, 0, 1000)
     for name, r in pol.rules.items():
         _check_range(p, f"policy.rules.{name}.min_confidence", r.min_confidence, 0.0, 1.0)
         _check_range(p, f"policy.rules.{name}.min_margin", r.min_margin, 0.0, 1.0)
         _check_range(p, f"policy.rules.{name}.min_frames", r.min_frames, 1, 120)
+        _check_range(p, f"policy.rules.{name}.min_ms", r.min_ms, 0, 5000)
         _check_range(p, f"policy.rules.{name}.cooldown_ms", r.cooldown_ms, 0, 10000)
         _check_range(p, f"policy.rules.{name}.repeat_ms", r.repeat_ms, 0, 10000)
     if cfg.recognizer.kind not in ("kinematic", "temporal", "legacy_static"):

@@ -70,11 +70,13 @@ class CameraInput:
         frame = self.queue.get(timeout)
         if frame is None:
             return None
+        queue_ms = max(0, monotonic_ms() - frame.t_ms)  # frame age when the loop picked it up
         t0 = time.perf_counter()
         hands = self.tracker.detect(frame.image, frame.t_ms)
-        self.detect_ms.add((time.perf_counter() - t0) * 1000)
+        detect_ms = (time.perf_counter() - t0) * 1000
+        self.detect_ms.add(detect_ms)
         self.last_frame = frame
-        return frame.t_ms, hands
+        return frame.t_ms, hands, {"queue_ms": queue_ms, "detect_ms": round(detect_ms, 1)}
 
     def stats(self) -> dict:
         return {
@@ -129,7 +131,7 @@ class SimulatedInput:
                 time.sleep(min(delay, timeout))
         self.frames += 1
         hands = [] if lm is None else [Hand(lm, "right", 0.95)]
-        return t, hands
+        return t, hands, {"queue_ms": 0, "detect_ms": 0.0}
 
     def stats(self) -> dict:
         return {"camera_frames": self.frames, "dropped_frames": 0}
@@ -230,9 +232,24 @@ class Worker:
         log.info("configuration updated")
 
     # ---------------------------------------------------------------- events
-    def _send_event(self, ev) -> None:
+    def _send_event(self, ev, t_frame: Optional[int] = None, frame_info: Optional[dict] = None, recog_ms: float = 0.0) -> None:
+        """Publish a gesture event. With a source frame, adds the additive latency fields
+        ``t_frame`` (worker monotonic ms of the frame that produced the event) and ``lat``."""
         self.events_sent += 1
-        self.writer.send("gesture", **ev.to_payload())
+        payload = ev.to_payload()
+        if t_frame is not None:
+            info = frame_info or {}
+            payload["t_frame"] = int(t_frame)
+            lat = {"queue_ms": int(info.get("queue_ms", 0)), "detect_ms": round(float(info.get("detect_ms", 0.0)), 1),
+                   "recog_ms": round(recog_ms, 2), "policy_ms": int(ev.policy_ms)}
+            meta = ev.meta or {}
+            if "motion_start" in meta:
+                lat["motion_ms"] = int(t_frame - meta["motion_start"])  # motion onset -> decision frame
+            total = monotonic_ms() - int(t_frame)
+            if 0 <= total < 60_000:  # meaningful only when frame clock == wall clock (camera / realtime simulation)
+                lat["total_ms"] = int(total)
+            payload["lat"] = lat
+        self.writer.send("gesture", **payload)
 
     def _select(self, hands: list[Hand]) -> Optional[Hand]:
         from .tracker import select_hand
@@ -312,15 +329,17 @@ class Worker:
                 if item is None:
                     self._telemetry(now)
                     continue
-                t_ms, hands = item
+                t_ms, hands = item[0], item[1]
+                frame_info = item[2] if len(item) > 2 else {}
                 t0 = time.perf_counter()
                 hand = self._select(hands)
                 obs = Observation(t_ms, hand)
                 cands = self.recognizer.update(obs)
                 speed = getattr(self.recognizer, "last_speed", 0.0)
                 events = self.policy.update(t_ms, hand is not None, cands, speed)
+                recog_ms = (time.perf_counter() - t0) * 1000
                 for ev in events:
-                    self._send_event(ev)
+                    self._send_event(ev, t_ms, frame_info, recog_ms)
                 present = hand is not None
                 if present != self.hand_present:
                     self.hand_present = present

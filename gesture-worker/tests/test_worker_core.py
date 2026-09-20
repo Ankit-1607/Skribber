@@ -169,9 +169,15 @@ class TestGestures:
             elif seen_hand:
                 first_absent_after_scroll = t
                 break
-        ev = run("scroll_hand_lost")
+        cfg = WorkerConfig()
+        ev = run("scroll_hand_lost", cfg)
+        # visible stop at the very first missing frame: value 0 ...
+        zero = [t for t, e in ev if e.phase == "update" and e.value == 0.0]
+        assert zero and zero[0] == first_absent_after_scroll
+        # ... formal end once the loss exceeds tracking_loss_ms (plus at most one frame)
         end = [t for t, e in ev if e.phase == "end"]
-        assert end == [first_absent_after_scroll]
+        assert len(end) == 1
+        assert cfg.policy.tracking_loss_ms <= end[0] - first_absent_after_scroll <= cfg.policy.tracking_loss_ms + 40
 
     def test_scroll_update_rate_is_bounded(self):
         cfg = WorkerConfig()
@@ -272,9 +278,22 @@ class TestPolicyStateMachine:
         out = []
         for i, v in enumerate([0.1, 0.3, 0.5, 0.7]):
             out += p.update(i * 60, True, [Candidate("s", CONTINUOUS, 0.95, value=v)])
-        out += p.update(300, True, [])
-        assert [e.phase for e in out] == ["start", "update", "update", "end"]
+        out += p.update(300, True, [])  # pose released: value 0 at once
+        assert [e.phase for e in out] == ["start", "update", "update", "update"] and out[-1].value == 0.0
+        assert p.update(330, True, []) == []  # within release_grace_ms
+        out = p.update(300 + p.cfg.release_grace_ms, True, [])
+        assert [e.phase for e in out] == ["end"]
         assert p.c_state == COOLDOWN
+
+    def test_continuous_survives_one_frame_dropout(self):
+        p = self._policy()
+        out = []
+        for i, v in enumerate([0.5, 0.5, 0.5]):
+            out += p.update(i * 33, True, [Candidate("s", CONTINUOUS, 0.95, value=v)])
+        out += p.update(99, False, [])  # one missed frame
+        out += p.update(132, True, [Candidate("s", CONTINUOUS, 0.95, value=0.5)])
+        phases = [e.phase for e in out]
+        assert phases.count("start") == 1 and "end" not in phases
 
     def test_pause_ends_scroll_and_blocks(self):
         p = self._policy()

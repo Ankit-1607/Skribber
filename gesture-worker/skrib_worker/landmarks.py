@@ -32,6 +32,9 @@ POSE_TWO = "two_finger"
 POSE_FIST = "fist"
 POSE_POINT = "point"
 POSE_OTHER = "other"
+# richer states used by the kinematic recognizer (classify_pose keeps its strict 5-way output)
+POSE_RELAXED = "relaxed"  # relaxed / partially open hand: >= 3 fingers at least loosely extended
+POSE_PINCH = "pinch"  # thumb tip touching the index tip (index not curled into the palm)
 
 _EPS = 1e-6
 
@@ -81,3 +84,60 @@ def classify_pose(lm: np.ndarray, ratio: float = 1.15) -> str:
     if n == 0:
         return POSE_FIST
     return POSE_OTHER
+
+
+def finger_ratios(lm: np.ndarray) -> dict[str, float]:
+    """tip-to-wrist / PIP-to-wrist distance per finger (>1.15 clearly extended, <1.0 curled)."""
+    wrist = lm[WRIST, :2]
+    out = {}
+    for name, (pip, tip) in FINGERS.items():
+        d_tip = float(np.linalg.norm(lm[tip, :2] - wrist))
+        d_pip = float(max(np.linalg.norm(lm[pip, :2] - wrist), _EPS))
+        out[name] = d_tip / d_pip
+    return out
+
+
+def pinch_distance(lm: np.ndarray) -> float:
+    """Thumb tip <-> index tip distance in hand units."""
+    return float(np.linalg.norm(lm[THUMB_TIP, :2] - lm[INDEX_TIP, :2]) / hand_scale(lm))
+
+
+def index_reach(lm: np.ndarray) -> float:
+    """Index tip <-> index MCP distance in hand units (small when the finger is curled into a fist)."""
+    return float(np.linalg.norm(lm[INDEX_TIP, :2] - lm[INDEX_MCP, :2]) / hand_scale(lm))
+
+
+def pinch_point(lm: np.ndarray) -> np.ndarray:
+    return (lm[THUMB_TIP, :2] + lm[INDEX_TIP, :2]) / 2.0
+
+
+def hand_state(lm: np.ndarray, strict_ratio: float = 1.15, relaxed_ratio: float = 1.0, pinch_on: float = 0.35,
+               pinch_min_reach: float = 0.4, was_pinching: bool = False, pinch_off: float = 0.55) -> str:
+    """Pose used for gesture recognition, in priority order:
+
+    pinch    thumb tip within ``pinch_on`` hand units of the index tip (``pinch_off`` while already
+             pinching: hysteresis) and the index NOT curled into the palm (rejects fists with the
+             thumb resting on the index finger);
+    open_palm / two_finger / point  as classify_pose (strict extension ratio); for two_finger and
+             point the folded fingers must also be clearly curled (ratio <= ``relaxed_ratio``);
+    relaxed  otherwise, when >= 3 fingers incl. the index are at least loosely extended
+             (tip/PIP ratio > ``relaxed_ratio``) - a relaxed, partially curled open hand;
+    fist / other  as classify_pose.
+    """
+    limit = pinch_off if was_pinching else pinch_on
+    if pinch_distance(lm) < limit and index_reach(lm) >= pinch_min_reach:
+        return POSE_PINCH
+    strict = classify_pose(lm, strict_ratio)
+    r = finger_ratios(lm)
+    if strict == POSE_OPEN:
+        return strict
+    if strict in (POSE_TWO, POSE_POINT):
+        # the folded fingers must be CLEARLY curled; a loosely open ring finger means a relaxed hand
+        folded = ("ring", "pinky") if strict == POSE_TWO else ("middle", "ring", "pinky")
+        if all(r[f] <= relaxed_ratio for f in folded):
+            return strict
+    # strict "fist" also covers a relaxed hand whose fingers are only loosely extended
+    loose = [n for n, v in r.items() if v > relaxed_ratio]
+    if len(loose) >= 3 and "index" in loose:
+        return POSE_RELAXED
+    return strict

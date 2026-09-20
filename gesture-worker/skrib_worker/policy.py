@@ -19,14 +19,18 @@ Discrete rules
 Continuous rules
   * ``start`` is sent after ``min_frames`` consistent frames, then ``update`` events at most
     ``scroll_update_hz`` times per second and only when the value changed meaningfully;
-  * ``end`` is sent IMMEDIATELY when the candidate disappears, the hand is lost, the policy
-    is paused or reset - the app must never keep scrolling on its own.
+  * when the candidate disappears (pose released) or the hand is lost, an ``update`` with
+    value 0 is sent IMMEDIATELY (visible stop) and ``end`` follows after ``release_grace_ms``
+    (pose) / ``tracking_loss_ms`` (hand) unless the gesture resumes - a one-frame dropout no
+    longer ends and restarts scrolling. ``pause`` / ``reset`` send ``end`` synchronously. The app
+    must never keep scrolling on its own.
   * while scrolling is active, discrete gestures are ignored (one active gesture at a time).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Optional
 
 from .config import GestureRule, PolicyConfig
 from .recognizers.base import CONTINUOUS, DISCRETE, Candidate
@@ -43,15 +47,28 @@ OPPOSITES = {
 }
 
 
+# discrete gestures that are still evaluated while the policy is paused (so a deliberate
+# gesture can resume control). Everything else is ignored while paused.
+PAUSE_PASSTHROUGH = frozenset({"pause_toggle"})
+
+
 @dataclass(frozen=True)
 class GestureEvent:
     gesture: str
     phase: str  # trigger | start | update | end
     value: float = 0.0
     confidence: float = 0.0
+    extra: Optional[dict] = field(default=None, compare=False, hash=False)  # published additively (dx, dy, ...)
+    # latency diagnostics: policy_ms = candidate -> publish wait; meta from the recognizer
+    policy_ms: int = field(default=0, compare=False, hash=False)
+    meta: Optional[dict] = field(default=None, compare=False, hash=False)
 
     def to_payload(self) -> dict:
-        return {"gesture": self.gesture, "phase": self.phase, "value": round(self.value, 4), "confidence": round(self.confidence, 4)}
+        d = {"gesture": self.gesture, "phase": self.phase, "value": round(self.value, 4), "confidence": round(self.confidence, 4)}
+        if self.extra:
+            for k, v in self.extra.items():
+                d.setdefault(k, round(v, 4) if isinstance(v, float) else v)
+        return d
 
 
 class GesturePolicy:
@@ -64,6 +81,7 @@ class GesturePolicy:
         self._neutral_since: int | None = None
         self._last_hand_t: int | None = None
         self._suppress: dict[str, int] = {}  # gesture -> suppressed until t
+        self._passthrough_until = 0  # cooldown for PAUSE_PASSTHROUGH gestures while paused
         self.triggers = 0
 
     # ---------------------------------------------------------------- state helpers
@@ -73,6 +91,7 @@ class GesturePolicy:
         self.d_count = 0
         self.d_last_trigger = 0
         self.d_cooldown_until = 0
+        self.d_first_t = 0
 
     def _reset_continuous(self) -> None:
         self.c_state = IDLE
@@ -80,7 +99,10 @@ class GesturePolicy:
         self.c_count = 0
         self.c_last_sent_t = -(10**12)
         self.c_last_value = 0.0
+        self.c_last_extra: dict | None = None
         self.c_cooldown_until = 0
+        self.c_first_t = 0
+        self.c_lost_since: int | None = None
 
     def rule(self, name: str) -> GestureRule:
         return self.cfg.rules.get(name) or GestureRule()
@@ -104,6 +126,7 @@ class GesturePolicy:
 
     def resume(self) -> None:
         self.paused = False
+        self._reset_discrete()
         self._armed = True
         self._suppress.clear()
         self._neutral_since = None
@@ -129,7 +152,7 @@ class GesturePolicy:
     # ---------------------------------------------------------------- main update
     def update(self, t_ms: int, hand_present: bool, candidates: list[Candidate], speed: float = 0.0) -> list[GestureEvent]:
         if self.paused:
-            return []
+            return self._paused_update(t_ms, candidates)
         events: list[GestureEvent] = []
 
         # ---- tracking state
@@ -168,6 +191,19 @@ class GesturePolicy:
         events.extend(self._update_discrete(t_ms, best_d, lost_long))
         return events
 
+    def _paused_update(self, t: int, candidates: list[Candidate]) -> list[GestureEvent]:
+        """While paused only deliberate passthrough gestures (pause_toggle) are published."""
+        for c in candidates:
+            if c.kind == DISCRETE and c.name in PAUSE_PASSTHROUGH and self._passes(c) and t >= self._passthrough_until:
+                self._passthrough_until = t + self.rule(c.name).cooldown_ms
+                self.triggers += 1
+                return [GestureEvent(c.name, "trigger", 0.0, c.confidence, meta=c.meta)]
+        return []
+
+    def _held_long_enough(self, rule: GestureRule, count: int, first_t: int, t: int) -> bool:
+        """Frame count AND (time-based, frame-rate independent) hold duration."""
+        return count >= rule.min_frames and t - first_t >= rule.min_ms
+
     def _update_continuous(self, t: int, hand_present: bool, cand: Candidate | None) -> list[GestureEvent]:
         out: list[GestureEvent] = []
         if self.c_state == COOLDOWN:
@@ -176,33 +212,60 @@ class GesturePolicy:
             self.c_state = IDLE
         if not hand_present or cand is None:
             if self.c_state == ACTIVE:
-                name = self.c_name or "scroll"
-                cooldown = self.rule(name).cooldown_ms
-                out.extend(self._end_continuous())
-                self.c_state = COOLDOWN
-                self.c_cooldown_until = t + cooldown
+                # visible stop NOW (value 0), formal `end` after a short grace so a one-frame
+                # tracking dropout or pose flicker does not end + restart the gesture
+                if self.c_lost_since is None:
+                    self.c_lost_since = t
+                    if self.c_last_value != 0.0:
+                        self.c_last_value = 0.0
+                        self.c_last_sent_t = t
+                        out.append(GestureEvent(self.c_name or "scroll", "update", 0.0, 1.0, extra=self.c_last_extra))
+                grace = self.cfg.tracking_loss_ms if not hand_present else self.cfg.release_grace_ms
+                if t - self.c_lost_since >= grace:
+                    name = self.c_name or "scroll"
+                    cooldown = self.rule(name).cooldown_ms
+                    out.extend(self._end_continuous())
+                    self.c_state = COOLDOWN
+                    self.c_cooldown_until = t + cooldown
             elif self.c_state == CANDIDATE:
                 self._reset_continuous()
             return out
+        self.c_lost_since = None
+        if self.c_state == ACTIVE and cand.name != self.c_name:
+            # a different continuous gesture took over (pose changed): end the current one first
+            cooldown = self.rule(self.c_name or "").cooldown_ms
+            out.extend(self._end_continuous())
+            self.c_state = COOLDOWN
+            self.c_cooldown_until = t + cooldown
+            return out
         if self.c_state == IDLE or (self.c_state == CANDIDATE and cand.name != self.c_name):
-            self.c_state, self.c_name, self.c_count = CANDIDATE, cand.name, 1
+            self.c_state, self.c_name, self.c_count, self.c_first_t = CANDIDATE, cand.name, 1, t
         elif self.c_state == CANDIDATE:
             self.c_count += 1
-        if self.c_state == CANDIDATE and self.c_count >= self.rule(cand.name).min_frames:
+        if self.c_state == CANDIDATE and self._held_long_enough(self.rule(cand.name), self.c_count, self.c_first_t, t):
             self.c_state = ACTIVE
             self.c_last_sent_t = t
             self.c_last_value = cand.value
-            out.append(GestureEvent(cand.name, "start", cand.value, cand.confidence))
+            self.c_last_extra = dict(cand.extra) if cand.extra else None
+            out.append(GestureEvent(cand.name, "start", cand.value, cand.confidence, extra=cand.extra,
+                                    policy_ms=t - self.c_first_t, meta=cand.meta))
             return out
         if self.c_state == ACTIVE:
             interval = 1000.0 / self.cfg.scroll_update_hz
-            changed = abs(cand.value - self.c_last_value) >= self.cfg.scroll_min_delta
+            changed = abs(cand.value - self.c_last_value) >= self.cfg.scroll_min_delta or self._extra_changed(cand.extra)
             to_zero = cand.value == 0.0 and self.c_last_value != 0.0
             if t - self.c_last_sent_t >= interval and (changed or to_zero):
                 self.c_last_sent_t = t
                 self.c_last_value = cand.value
-                out.append(GestureEvent(cand.name, "update", cand.value, cand.confidence))
+                self.c_last_extra = dict(cand.extra) if cand.extra else None
+                out.append(GestureEvent(cand.name, "update", cand.value, cand.confidence, extra=cand.extra, meta=cand.meta))
         return out
+
+    def _extra_changed(self, extra: dict | None) -> bool:
+        if not extra:
+            return False
+        last = self.c_last_extra or {}
+        return any(isinstance(v, (int, float)) and abs(v - last.get(k, 0.0)) >= self.cfg.pan_min_delta for k, v in extra.items())
 
     def _trigger(self, t: int, cand: Candidate) -> GestureEvent:
         self.d_state = ACTIVE
@@ -214,7 +277,7 @@ class GesturePolicy:
         if opposite:
             self._suppress[opposite] = t + self.cfg.return_suppress_ms
         self.triggers += 1
-        return GestureEvent(cand.name, "trigger", 0.0, cand.confidence)
+        return GestureEvent(cand.name, "trigger", 0.0, cand.confidence, extra=cand.extra, policy_ms=t - self.d_first_t, meta=cand.meta)
 
     def _update_discrete(self, t: int, cand: Candidate | None, lost: bool) -> list[GestureEvent]:
         if lost:
@@ -232,7 +295,7 @@ class GesturePolicy:
                 if r.repeat_ms > 0 and t - self.d_last_trigger >= r.repeat_ms:
                     self.d_last_trigger = t
                     self.triggers += 1
-                    return [GestureEvent(cand.name, "trigger", 0.0, cand.confidence)]
+                    return [GestureEvent(cand.name, "trigger", 0.0, cand.confidence, extra=cand.extra, meta=cand.meta)]
                 return []
             self._enter_cooldown(t)
             return []
@@ -243,8 +306,8 @@ class GesturePolicy:
         if self.d_state == CANDIDATE and cand.name == self.d_name:
             self.d_count += 1
         else:
-            self.d_state, self.d_name, self.d_count = CANDIDATE, cand.name, 1
-        if self.d_count >= self.rule(cand.name).min_frames:
+            self.d_state, self.d_name, self.d_count, self.d_first_t = CANDIDATE, cand.name, 1, t
+        if self._held_long_enough(self.rule(cand.name), self.d_count, self.d_first_t, t):
             return [self._trigger(t, cand)]
         return []
 

@@ -18,7 +18,7 @@ import shutil
 
 import numpy as np
 
-from skrib_worker.landmarks import POSE_FIST, POSE_OPEN, POSE_OTHER, POSE_TWO
+from skrib_worker.landmarks import POSE_FIST, POSE_OPEN, POSE_OTHER, POSE_POINT, POSE_TWO
 from skrib_worker.simulate import run_scenario
 
 from .clips import ClipBuffer, ClipWriter
@@ -73,9 +73,11 @@ def clip_segments(kind: str, rng, style) -> tuple[str, list[dict]]:
     if kind == "slow_horizontal":  # confuser: open palm moving slowly sideways
         d = int(rng.choice([-1, 1]))
         return "idle", swipe_segments(rng, style, d, move_ms=float(rng.uniform(1100, 1800)))
-    if kind == "fist_swipe":  # confuser: fast stroke without open palm
+    if kind == "fist_swipe":  # confuser: fast stroke with a fist or pointing hand
+        # NOTE: until 2.0 this confuser also used POSE_OTHER (index+middle+ring extended). Since
+        # relaxed swipes accept a 3-finger relaxed hand by design, that pose is a POSITIVE now.
         d = int(rng.choice([-1, 1]))
-        return "idle", swipe_segments(rng, style, d, pose=str(rng.choice([POSE_FIST, POSE_OTHER])))
+        return "idle", swipe_segments(rng, style, d, pose=str(rng.choice([POSE_FIST, POSE_POINT])))
     if kind == "vertical_swipe":  # confuser: fast vertical open-palm stroke
         x = float(rng.uniform(0.3, 0.7))
         y0, y1 = (0.25, 0.75) if rng.random() < 0.5 else (0.75, 0.25)
