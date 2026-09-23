@@ -81,6 +81,18 @@
           <exclude>application/Find_Gesture/**</exclude>
         </excludes>
       </resource>
+      <!-- In-app Help is packaged from the same files as the repository docs (one source). -->
+      <resource>
+        <directory>docs/help</directory>
+        <targetPath>skrib/help</targetPath>
+      </resource>
+      <resource>
+        <directory>docs</directory>
+        <targetPath>skrib/help</targetPath>
+        <includes>
+          <include>TROUBLESHOOTING.md</include>
+        </includes>
+      </resource>
     </resources>
     <testResources>
       <testResource>

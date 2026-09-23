@@ -27,7 +27,7 @@ Skrib keeps working without gestures. Every gesture action has a keyboard shortc
 
 | Symptom | Cause / fix |
 |---|---|
-| A note was overwritten by mistake | *File › Restore current Skrib from backup…* lists earlier versions of the current note. Restoring first backs up the current version, so it can be undone. |
+| A note was overwritten by mistake | *File › Restore current note from backup…* lists earlier versions of the current note. Restoring first backs up the current version, so it can be undone. |
 | "Could not save" | The vault folder is read-only, on a disconnected drive, or the file is locked by another program (sync clients). The note stays open and unchanged in the editor. Fix the cause and save again (or copy the text somewhere safe first). |
 | Settings reset to defaults | The settings file was unreadable. It was kept as `settings.json.corrupt-<timestamp>` in `%APPDATA%\Skrib\`, so nothing was deleted. |
 | Notes folder not found after upgrade | 2.0 imports the 1.x folder setting once. Otherwise choose the folder again (*Vault › Open Vault…*). Notes themselves are never moved or changed by the upgrade. |

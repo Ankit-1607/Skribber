@@ -325,6 +325,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("help.open", "Help").category("Help").shortcut(Shortcuts.HELP).run(this::showHelp));
     reg(AppAction.of("help.shortcuts", "Keyboard shortcuts").category("Help").run(this::showShortcuts));
     reg(AppAction.of("help.privacy", "Privacy").category("Help").run(this::showPrivacy));
+    reg(AppAction.of("help.troubleshooting", "Troubleshooting").category("Help").run(() -> showHelpTopic("troubleshooting")));
+    reg(AppAction.of("help.gestures", "Hand gestures help").category("Help").run(() -> showHelpTopic("gestures")));
     reg(AppAction.of("help.about", "About Skrib").category("Help").run(this::showAbout));
     reg(AppAction.of("app.exit", "Exit").category("App").run(this::exit));
   }
@@ -413,7 +415,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         item("app.settings"), item("gestures.diagnostics"));
 
     Menu help = new Menu("_Help");
-    help.getItems().addAll(item("help.open"), item("help.shortcuts"), item("view.palette"), item("help.privacy"), item("help.about"));
+    help.getItems().addAll(item("help.open"), item("help.shortcuts"), item("view.palette"), item("help.gestures"), item("help.troubleshooting"), item("help.privacy"), item("help.about"));
 
     menuBar.getMenus().addAll(file, edit, vault, view, hands, help);
     for (Menu m : menuBar.getMenus()) m.setOnShowing(withRefresh(m.getOnShowing()));
@@ -2147,35 +2149,28 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   }
 
   // ================================================================== help
-  private void showHelp() {
-    if (helpOpener != null) helpOpener.run();
-    else showShortcuts();
+  private skrib.ui.main.HelpWindow helpWindow;
+
+  /** Opens the offline Help window at a topic (null: last shown / first topic). */
+  public void showHelpTopic(String topicId) {
+    if (helpWindow == null) {
+      helpWindow = new skrib.ui.main.HelpWindow(stage, theme, () -> {
+        java.util.Map<String, String> table = skrib.help.HelpContent.table();
+        Shortcuts.LABELS.forEach((id, label) -> table.put(label, settings().shortcuts.getOrDefault(id, "")));
+        return table;
+      });
+    }
+    helpWindow.show(topicId);
   }
 
-  private Runnable helpOpener;
+  /** Test hook. */
+  public skrib.ui.main.HelpWindow helpWindow() { return helpWindow; }
 
-  public void setHelpOpener(Runnable r) { helpOpener = r; }
+  private void showHelp() { showHelpTopic(null); }
 
-  private void showShortcuts() {
-    StringBuilder sb = new StringBuilder();
-    Shortcuts.LABELS.forEach((id, label) -> {
-      String combo = settings().shortcuts.getOrDefault(id, "");
-      sb.append(label).append(":  ").append(combo.isBlank() ? "(unassigned)" : combo.replace("Shortcut", "Ctrl")).append('\n');
-    });
-    sb.append("\nSearch box: ↓ to results, Enter to open, Esc to clear.");
-    Dialogs.info(stage, "Keyboard shortcuts", sb.toString());
-  }
+  private void showShortcuts() { showHelpTopic(skrib.help.HelpContent.SHORTCUTS); }
 
-  private void showPrivacy() {
-    Dialogs.info(stage, "Privacy", """
-        Skrib is local-first.
-        • Notes stay in your vault folders; backups and settings are stored in your user profile (%APPDATA%\\Skrib).
-        • The camera is used only while Hands Free › Detect Hand Gestures is on (red indicator in the status bar).
-        • Camera frames and hand landmarks are processed on this computer and are never stored, logged or transmitted.
-        • Skrib makes no network connections and collects no telemetry.
-        • Logs contain only states, timings and errors - never note content - and are deleted after the retention \
-        period set in Settings › Privacy.""");
-  }
+  private void showPrivacy() { showHelpTopic("privacy"); }
 
   private void showAbout() {
     Dialogs.info(stage, "About Skrib", "Skrib " + AppInfo.version() + "\nLocal-first notes with hand-gesture control.\nJava "

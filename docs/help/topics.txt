@@ -1,0 +1,11 @@
+# In-app Help topics, in display order: id | title
+# Each id has a file <id>.md in this folder, except "troubleshooting" (docs/TROUBLESHOOTING.md)
+# and "shortcuts", whose table is generated from your current settings at runtime.
+getting-started | Getting started
+vaults | Vaults
+editor | Writing notes
+links | Links between notes
+gestures | Hand gestures
+shortcuts | Keyboard shortcuts
+privacy | Privacy and your data
+troubleshooting | Troubleshooting

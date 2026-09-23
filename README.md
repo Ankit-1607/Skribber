@@ -12,7 +12,7 @@ without a camera.
 
 - Notes stored as plain `.html` / `.txt` files in a folder you choose (your "vault"), with folders.
 - Crash-safe saving: atomic writes, optional autosave, versioned backups outside the vault
-  (*File › Restore current Skrib from backup…*).
+  (*File › Restore current note from backup…*).
 - Search across all notes (`Ctrl+F`), recent and pinned notes, sorting, import / export (Markdown, text, HTML).
 - Zoom, reduced motion, and configurable keyboard shortcuts.
 - Hand gestures (*Hands Free* menu):
