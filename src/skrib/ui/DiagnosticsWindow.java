@@ -56,7 +56,9 @@ public final class DiagnosticsWindow {
         "Worker restarts", "Protocol", "Recognizer", "Input", "Camera", "Camera resolution", "Hand detected",
         "Processed FPS", "Camera frames", "Dropped (stale) frames", "Detect latency p50/p95 (ms)",
         "Pipeline latency p50/p95 (ms)", "Capture→event latency p50/p95 (ms)", "Policy state", "Gesture events (worker)",
-        "Actions run / ignored (app)", "Malformed / rejected msgs", "Worker CPU", "App heap used / max"};
+        "Actions run / ignored (app)", "Gesture → action (app) p50/p95 (ms)", "Gesture → next frame (app) p50/p95 (ms)",
+        "Scroll start / stop → frame p50/p95 (ms)", "Frame → event (worker, per gesture) p50/p95 (ms)",
+        "Malformed / rejected msgs", "Worker CPU", "App heap used / max"};
     for (int i = 0; i < keys.length; i++) {
       Label v = new Label("-");
       values.put(keys[i], v);
@@ -89,6 +91,10 @@ public final class DiagnosticsWindow {
   private void set(String k, Object v) {
     Label l = values.get(k);
     if (l != null) l.setText(v == null ? "-" : String.valueOf(v));
+  }
+
+  private static String pp(skrib.gesture.LatencyStats.Summary s) {
+    return s == null || s.count() == 0 ? "-" : String.format("%.0f / %.0f (n=%d)", s.p50(), s.p95(), s.count());
   }
 
   private static String j(JsonObject o, String k) {
@@ -125,6 +131,12 @@ public final class DiagnosticsWindow {
     set("Policy state", t == null ? "-" : j(t, "policy"));
     set("Gesture events (worker)", j(t, "events"));
     set("Actions run / ignored (app)", service.dispatcher().dispatchedCount() + " / " + service.dispatcher().ignoredCount());
+    var stats = service.dispatcher().stats();
+    set("Gesture → action (app) p50/p95 (ms)", pp(stats.summary("app.event_to_action_ms")));
+    set("Gesture → next frame (app) p50/p95 (ms)", pp(stats.summary("app.event_to_frame_ms")));
+    set("Scroll start / stop → frame p50/p95 (ms)", pp(stats.summary("app.scroll_start_to_frame_ms")) + "  |  "
+        + pp(stats.summary("app.scroll_stop_to_frame_ms")));
+    set("Frame → event (worker, per gesture) p50/p95 (ms)", pp(stats.summary("worker.frame_to_event_ms")));
     set("Malformed / rejected msgs", m.malformedLines() + " / " + m.rejectedMessages());
     if (ph != null) {
       long now = System.nanoTime();

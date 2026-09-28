@@ -345,6 +345,34 @@ public final class VaultSidebar {
     tree.scrollTo(Math.max(0, next - 3));
   }
 
+  /**
+   * Activate the selected tree row, like Enter: open a note, expand/collapse a folder
+   * (gesture "select" / keyboard equivalent Enter). Returns false if nothing is selected.
+   */
+  public boolean activateSelection() {
+    TreeItem<Path> item = tree.getSelectionModel().getSelectedItem();
+    if (item == null || item.getValue() == null) return false;
+    if (Files.isDirectory(item.getValue())) item.setExpanded(!item.isExpanded());
+    else listener.noteActivated(item.getValue(), false);
+    return true;
+  }
+
+  /** Open the selected search hit (Enter equivalent). */
+  public boolean activateResult() {
+    var h = results.getSelectionModel().getSelectedItem();
+    if (h == null) return false;
+    listener.searchHitActivated(h);
+    return true;
+  }
+
+  /** Make the focused vault row the active vault (Enter/click equivalent). */
+  public boolean activateFocusedVault() {
+    int i = vaultList.getFocusModel().getFocusedIndex();
+    if (i < 0 || i >= vaultList.getItems().size()) return false;
+    vaultList.getSelectionModel().select(i);
+    return true;
+  }
+
   public void refreshCells() {
     tree.refresh();
     vaultList.refresh();

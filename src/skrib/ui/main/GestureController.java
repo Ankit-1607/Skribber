@@ -47,7 +47,13 @@ public final class GestureController implements ActionHandler {
 
     /** Continuous scroll of the context's main scrollable area (px, positive = down). */
     void scroll(UiContext ctx, double px);
+
+    /** Pan the context's view by pixels (+x right, +y down). Returns false if the context cannot pan. */
+    default boolean pan(UiContext ctx, double dxPx, double dyPx) { return false; }
   }
+
+  /** Pixels per hand unit (wrist to middle knuckle) for pinch-and-drag panning. */
+  public static final double PAN_PX_PER_HAND_UNIT = 450.0;
 
   /** What the status bar shows (text is always present - no colour-only signalling). */
   public enum State { OFF, STARTING, UNAVAILABLE, PAUSED, WAITING_FOR_HAND, HAND_TRACKED, RECOGNIZED, DISPATCHED }
@@ -88,14 +94,7 @@ public final class GestureController implements ActionHandler {
     });
     scrollTimer = new AnimationTimer() {
       @Override public void handle(long now) {
-        double px = service.scroll().step(now);
-        if (px == 0) return;
-        UiContext ctx = targets.currentContext();
-        if (ctx != lastContext) {
-          contextChanged();
-          return;
-        }
-        targets.scroll(ctx, -px);
+        frame(now);
       }
     };
     scrollTimer.start();
@@ -103,6 +102,41 @@ public final class GestureController implements ActionHandler {
       if (!focused) stopContinuous("window lost focus");
     });
   }
+
+  /** Once per rendered frame: continuous scroll/pan for the active context, plus latency probes. */
+  private void frame(long now) {
+    var d = service.dispatcher();
+    var stats = d.stats();
+    long visible = pendingVisible;
+    if (visible != 0) {
+      pendingVisible = 0;
+      stats.recordNanos("app.event_to_frame_ms", visible, now);
+    }
+    long stopArrival = d.takeScrollStopArrival();
+    if (stopArrival != 0) stats.recordNanos("app.scroll_stop_to_frame_ms", stopArrival, now);
+
+    double px = service.scroll().step(now);
+    double[] pan = d.pan().drain(now);
+    if (px == 0 && pan == null) return;
+    UiContext ctx = targets.currentContext();
+    if (ctx != lastContext) {
+      contextChanged();
+      return;
+    }
+    if (px != 0) {
+      targets.scroll(ctx, -px);
+      long start = d.takeScrollStartArrival();
+      if (start != 0) stats.recordNanos("app.scroll_start_to_frame_ms", start, now);
+    }
+    if (pan != null) {
+      long start = d.takePanStartArrival();
+      boolean used = targets.pan(ctx, pan[0] * PAN_PX_PER_HAND_UNIT, pan[1] * PAN_PX_PER_HAND_UNIT);
+      if (used && start != 0) stats.recordNanos("app.pan_start_to_frame_ms", start, now);
+      if (!used && start != 0) flash(State.RECOGNIZED, "Recognized: pinch and drag — no action in " + ctx.label);
+    }
+  }
+
+  private volatile long pendingVisible;
 
   // ------------------------------------------------------------------ routing
   private void defaultRoutes() {
@@ -121,6 +155,10 @@ public final class GestureController implements ActionHandler {
       m.put(GestureAction.NEXT_NOTE, "context.next");
       m.put(GestureAction.PREV_NOTE, "context.prev");
       m.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
+    }
+    // select = Enter on the focused list / graph node; never in the editor (a pinch while writing)
+    for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.GRAPH}) {
+      routes.get(c).put(GestureAction.SELECT, "context.open");
     }
     routes.get(UiContext.GRAPH).put(GestureAction.ZOOM_IN, "graph.zoomIn");
     routes.get(UiContext.GRAPH).put(GestureAction.ZOOM_OUT, "graph.zoomOut");
@@ -158,6 +196,22 @@ public final class GestureController implements ActionHandler {
     }
   }
 
+  @Override
+  public void performed(GestureAction action, skrib.gesture.GestureEvent event) {
+    long now = System.nanoTime();
+    if (event.arrivalNanos() > 0) {
+      service.dispatcher().stats().recordNanos("app.event_to_action_ms", event.arrivalNanos(), now);
+      pendingVisible = event.arrivalNanos();
+    }
+  }
+
+  /** pause_toggle gesture: same path as F8 / Hands Free › Pause gesture control. */
+  @Override
+  public void togglePause(String sourceGesture) {
+    boolean ran = registry.run("gestures.pause", ActionRegistry.Source.GESTURE);
+    LOG.info("gesture pause toggle (from " + sourceGesture + ", ran=" + ran + ")");
+  }
+
   /** Never act while a modal dialog (unsaved-changes prompt, settings, setup...) is open. */
   @Override
   public boolean isBlocked() {
@@ -184,6 +238,7 @@ public final class GestureController implements ActionHandler {
 
   // ------------------------------------------------------------------ status
   private void flash(State st, String text) {
+    lastFeedback = text;
     transientState = st;
     transientText = text;
     transient2s.playFromStart();
@@ -216,6 +271,11 @@ public final class GestureController implements ActionHandler {
   private void publish() {
     viewListener.accept(view());
   }
+
+  /** The most recent transient feedback text (also shown in the status bar while the worker runs). */
+  public String lastFeedback() { return lastFeedback; }
+
+  private String lastFeedback = "";
 
   public long lastDispatchNanos() { return lastDispatchNanos; }
 

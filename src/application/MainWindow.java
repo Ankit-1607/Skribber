@@ -269,6 +269,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         .gestureSafe().run(() -> cycleTab(-1)));
     reg(AppAction.of("context.next", "Next item (focused list)").category("Navigate").gestureSafe().run(() -> moveInContext(+1)));
     reg(AppAction.of("context.prev", "Previous item (focused list)").category("Navigate").gestureSafe().run(() -> moveInContext(-1)));
+    reg(AppAction.of("context.open", "Open highlighted item (focused list)").category("Navigate").gestureSafe()
+        .run(this::activateInContext));
     reg(AppAction.of("note.togglePin", "Add/remove favourite").category("Note").enabledWhen(() -> selectedOrCurrentNote() != null)
         .run(this::togglePin));
     reg(AppAction.of("note.import", "Import (Markdown / text / HTML)…").category("Note").enabledWhen(this::hasUsableVault).run(this::importNotes));
@@ -316,7 +318,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("gestures.toggle", "Turn hand gestures on/off").category("Hands Free").shortcut(Shortcuts.TOGGLE_GESTURES)
         .run(() -> gesturesToggleItem.setSelected(!gesturesToggleItem.isSelected())));
     reg(AppAction.of("gestures.pause", "Pause/resume gesture control").category("Hands Free").shortcut(Shortcuts.PAUSE_GESTURES)
-        .run(() -> pauseItem.setSelected(!pauseItem.isSelected())));
+        .gestureSafe().run(() -> pauseItem.setSelected(!pauseItem.isSelected())));
     reg(AppAction.of("gestures.setup", "Set up & practice gestures…").category("Hands Free").run(this::calibration));
     reg(AppAction.of("app.settings", "Settings…").category("Hands Free").shortcut(Shortcuts.SETTINGS).run(this::openSettings));
     reg(AppAction.of("gestures.diagnostics", "Diagnostics…").category("Hands Free").shortcut(Shortcuts.DIAGNOSTICS)
@@ -2016,6 +2018,32 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       default -> navigateNote(d);
     }
   }
+
+  /** Enter-equivalent for the focused list (gesture "select"). Never destructive. */
+  private void activateInContext() {
+    switch (currentContext()) {
+      case NOTES -> sidebar.activateSelection();
+      case SEARCH -> sidebar.activateResult();
+      case VAULTS -> sidebar.activateFocusedVault();
+      case GRAPH, HELP -> {
+        if (contextActivate != null) contextActivate.accept(currentContext());
+      }
+      default -> { }
+    }
+  }
+
+  private java.util.function.Consumer<UiContext> contextActivate;
+
+  public void setContextActivate(java.util.function.Consumer<UiContext> c) { contextActivate = c; }
+
+  @Override public boolean pan(UiContext ctx, double dxPx, double dyPx) {
+    return contextPan != null && contextPan.test(ctx, new double[] {dxPx, dyPx});
+  }
+
+  private java.util.function.BiPredicate<UiContext, double[]> contextPan;
+
+  /** Graph/canvas pan hook: return true if the context consumed the pan. */
+  public void setContextPan(java.util.function.BiPredicate<UiContext, double[]> c) { contextPan = c; }
 
   private java.util.function.BiConsumer<UiContext, Integer> contextNav;
 

@@ -156,8 +156,7 @@ public final class GestureService implements AutoCloseable {
       case "hello" -> update(s -> new Status(s.workerState(), s.detail(), "starting", false, s.paused(), s.telemetry(), m.body()));
       case "gesture" -> {
         try {
-          dispatcher.onEvent(new GestureEvent(m.str("gesture", ""), GestureEvent.phaseOf(m.str("phase", "")),
-              m.num("value", 0), m.num("confidence", 0)));
+          dispatcher.onEvent(toEvent(m, System.nanoTime()));
         } catch (IllegalArgumentException e) {
           LOG.fine("ignored gesture: " + e.getMessage());
         }
@@ -183,6 +182,38 @@ public final class GestureService implements AutoCloseable {
     for (Consumer<Protocol.Message> l : messageListeners) {
       ui.execute(() -> l.accept(m));
     }
+  }
+
+  /** Parses a worker gesture message; optional fields (dx/dy, t_frame, lat) default to 0 / NaN. */
+  static GestureEvent toEvent(Protocol.Message m, long arrivalNanos) {
+    JsonObject o = m.body();
+    GestureEvent.WorkerLatency lat = null;
+    if (o.has("lat") && o.get("lat").isJsonObject()) {
+      JsonObject l = o.getAsJsonObject("lat");
+      lat = new GestureEvent.WorkerLatency(ms(l, "queue_ms"), ms(l, "detect_ms"), ms(l, "recog_ms"), ms(l, "policy_ms"),
+          ms(l, "motion_ms"), ms(l, "total_ms"));
+    }
+    long tFrame = o.has("t_frame") && o.get("t_frame").isJsonPrimitive() && o.get("t_frame").getAsJsonPrimitive().isNumber()
+        ? o.get("t_frame").getAsLong() : 0L;
+    return new GestureEvent(m.str("gesture", ""), GestureEvent.phaseOf(m.str("phase", "")), m.num("value", 0),
+        m.num("confidence", 0), finite(m.num("dx", 0)), finite(m.num("dy", 0)), m.t(), tFrame, arrivalNanos, lat);
+  }
+
+  private static double ms(JsonObject o, String k) {
+    try {
+      return o.has(k) && o.get(k).isJsonPrimitive() && o.get(k).getAsJsonPrimitive().isNumber() ? o.get(k).getAsDouble() : Double.NaN;
+    } catch (RuntimeException e) {
+      return Double.NaN;
+    }
+  }
+
+  private static double finite(double v) {
+    return Double.isFinite(v) ? Math.max(-100, Math.min(100, v)) : 0;
+  }
+
+  /** Test hook: feed a worker line through the production parsing and dispatch path. */
+  public void injectForTest(String line) throws Protocol.ProtocolException {
+    onWorkerMessage(Protocol.parse(line));
   }
 
   private void update(java.util.function.UnaryOperator<Status> fn) {

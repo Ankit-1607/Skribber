@@ -17,7 +17,13 @@ public enum GestureAction {
   /** Continuous: value in [-1, 1], positive scrolls up. */
   SCROLL("Scroll (continuous)", Kind.CONTINUOUS),
   /** Continuous, inverted direction - for users who prefer "natural" scrolling. */
-  SCROLL_INVERTED("Scroll (continuous, inverted)", Kind.CONTINUOUS);
+  SCROLL_INVERTED("Scroll (continuous, inverted)", Kind.CONTINUOUS),
+  /** Continuous: pan the graph / canvas by the pinch movement (only where the context supports it). */
+  PAN("Pan the view (graph)", Kind.CONTINUOUS),
+  /** Activate the highlighted item of the focused list or graph, like Enter. Never destructive. */
+  SELECT("Open the highlighted item", Kind.DISCRETE),
+  /** Pause or resume gesture control (works while paused, so hands-free resume is possible). */
+  PAUSE_TOGGLE("Pause/resume gesture control", Kind.DISCRETE);
 
   public enum Kind { DISCRETE, CONTINUOUS }
 

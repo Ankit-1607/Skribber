@@ -12,6 +12,9 @@ public final class Gestures {
   public static final String PREV_NOTE = "prev_note";
   public static final String ZOOM_IN = "zoom_in";
   public static final String ZOOM_OUT = "zoom_out";
+  public static final String PINCH_PAN = "pinch_pan";
+  public static final String SELECT = "select";
+  public static final String PAUSE_TOGGLE = "pause_toggle";
 
   public record Info(String id, String label, GestureAction.Kind kind, String howTo) {}
 
@@ -22,6 +25,12 @@ public final class Gestures {
     add(SWIPE_RIGHT, "Swipe right", GestureAction.Kind.DISCRETE, "Open palm, quick horizontal stroke to the right");
     add(SCROLL, "Two-finger scroll", GestureAction.Kind.CONTINUOUS,
         "Hold index + middle finger up, then move the hand up/down from where you started");
+    add(PINCH_PAN, "Pinch and drag", GestureAction.Kind.CONTINUOUS,
+        "Pinch thumb and index finger, hold still briefly, then move the hand to pan (graph only)");
+    add(SELECT, "Pinch tap (select)", GestureAction.Kind.DISCRETE,
+        "Pinch thumb and index finger, hold still about a third of a second, then release");
+    add(PAUSE_TOGGLE, "Palm, then fist (pause/resume)", GestureAction.Kind.DISCRETE,
+        "Hold an open palm still for about a second, then close it into a fist and hold");
     add(NEXT_NOTE, "Legacy pose: next note", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
     add(PREV_NOTE, "Legacy pose: previous note", GestureAction.Kind.DISCRETE, "Legacy static pose model only");
     add(ZOOM_IN, "Legacy pose: zoom in", GestureAction.Kind.DISCRETE, "Legacy static pose model only");

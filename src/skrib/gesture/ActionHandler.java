@@ -9,4 +9,10 @@ public interface ActionHandler {
 
   /** True while the UI cannot safely accept gesture actions (e.g. a modal dialog is open). */
   default boolean isBlocked() { return false; }
+
+  /** The pause_toggle gesture: pause when active, resume when paused (UI thread). */
+  default void togglePause(String sourceGesture) { }
+
+  /** Timing hook: called on the UI thread right after {@link #perform} for latency measurement. */
+  default void performed(GestureAction action, GestureEvent event) { }
 }

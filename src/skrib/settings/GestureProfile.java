@@ -55,6 +55,10 @@ public class GestureProfile {
     p.bindings.put(Gestures.PREV_NOTE, new Binding(true, GestureAction.PREV_NOTE, null));
     p.bindings.put(Gestures.ZOOM_IN, new Binding(true, GestureAction.ZOOM_IN, null));
     p.bindings.put(Gestures.ZOOM_OUT, new Binding(true, GestureAction.ZOOM_OUT, null));
+    p.bindings.put(Gestures.PINCH_PAN, new Binding(true, GestureAction.PAN, null));
+    p.bindings.put(Gestures.SELECT, new Binding(true, GestureAction.SELECT, null));
+    // opt-in: a palm-then-fist is easy to make by accident while talking
+    p.bindings.put(Gestures.PAUSE_TOGGLE, new Binding(false, GestureAction.PAUSE_TOGGLE, null));
     return p;
   }
 
