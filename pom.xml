@@ -18,8 +18,9 @@
     <gson.version>2.13.2</gson.version>
     <junit.version>5.14.5</junit.version>
     <testfx.version>4.0.18</testfx.version>
-    <!-- desktop UI tests (tag "ui") open real windows; run them with -Pui-tests -->
-    <ui.excluded>ui</ui.excluded>
+    <!-- desktop UI tests (tag "ui") open real windows; run them with -Pui-tests.
+         Benchmarks (tag "bench") are always excluded unless -Dui.excluded=none is passed. -->
+    <ui.excluded>ui,bench</ui.excluded>
     <main.class>application.Launcher</main.class>
   </properties>
 
@@ -165,7 +166,7 @@
       <!-- real desktop UI acceptance tests (TestFX): mvnw -Pui-tests verify -->
       <id>ui-tests</id>
       <properties>
-        <ui.excluded></ui.excluded>
+        <ui.excluded>bench</ui.excluded>
       </properties>
     </profile>
     <profile>

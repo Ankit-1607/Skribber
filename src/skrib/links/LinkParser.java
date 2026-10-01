@@ -5,7 +5,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -39,7 +38,6 @@ public final class LinkParser {
    * URL fragments ({@code page#part}) because a non-space precedes it. Tags are case-insensitive
    * and returned lower-cased.
    */
-  private static final Pattern TAG = Pattern.compile("(?<=^|[\\s(\\[,;!])#([\\p{L}_][\\p{L}\\p{N}_\\-/]*)");
   private static final Pattern HEX = Pattern.compile("(?i)[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8}");
 
   private LinkParser() {}
@@ -135,13 +133,30 @@ public final class LinkParser {
     Set<String> tags = new LinkedHashSet<>();
     if (text == null || text.indexOf('#') < 0) return tags;
     String t = blankLinks(text);
-    Matcher m = TAG.matcher(t);
-    while (m.find()) {
-      String tag = m.group(1).replaceAll("[/\\-]+$", "");
-      if (tag.isEmpty() || HEX.matcher(tag).matches()) continue;
-      tags.add(tag.toLowerCase(Locale.ROOT));
+    int n = t.length();
+    int i = t.indexOf('#');
+    while (i >= 0) {
+      boolean startOk = i == 0 || isTagBoundary(t.charAt(i - 1));
+      int j = i + 1;
+      if (startOk && j < n && (Character.isLetter(t.codePointAt(j)) || t.charAt(j) == '_')) {
+        while (j < n) {
+          int cp = t.codePointAt(j);
+          if (Character.isLetterOrDigit(cp) || cp == '_' || cp == '-' || cp == '/') j += Character.charCount(cp);
+          else break;
+        }
+        String tag = t.substring(i + 1, j);
+        int end = tag.length();
+        while (end > 0 && (tag.charAt(end - 1) == '/' || tag.charAt(end - 1) == '-')) end--;
+        tag = tag.substring(0, end);
+        if (!tag.isEmpty() && !HEX.matcher(tag).matches()) tags.add(tag.toLowerCase(Locale.ROOT));
+      }
+      i = t.indexOf('#', Math.max(j, i + 1));
     }
     return tags;
+  }
+
+  private static boolean isTagBoundary(char c) {
+    return Character.isWhitespace(c) || c == '(' || c == '[' || c == ',' || c == ';' || c == '!';
   }
 
   private static String blankLinks(String text) {

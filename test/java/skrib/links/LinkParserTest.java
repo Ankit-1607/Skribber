@@ -88,4 +88,16 @@ class LinkParserTest {
     String h = NoteText.extract("n.html", html);
     assertEquals(List.of("A", "Split", "Q&A"), LinkParser.parse(h).stream().map(LinkRef::target).toList());
   }
+
+  @Test
+  void htmlExtractionEdgeCases() {
+    String h = "<HTML><HEAD><TITLE>[[NotThis]]</TITLE></HEAD><BODY><!-- [[Hidden]] -->"
+        + "<P>[[A&#32;B]]&nbsp;[[C&#x44;]] [[Bad&#xFFFFFFF;]] [[x &lt;y&gt;]]</P>"
+        + "<CODE>[[InCode]]</CODE>[[Multi\n   space]]<br>[[Next]]<pre>[[Unclosed pre";
+    String t = NoteText.extract("n.htm", h);
+    assertEquals(List.of("A B", "CD", "Bad&", "x <y>", "Multi space", "Next"), // invalid entity stays literal; its "#" starts a heading
+        LinkParser.parse(t).stream().map(LinkRef::target).toList());
+    assertEquals("", NoteText.extract("n.html", ""));
+    assertEquals("a < b", NoteText.extract("n.html", "a < b"));
+  }
 }
