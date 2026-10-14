@@ -19,6 +19,18 @@ gesture action has a keyboard equivalent (see [Keyboard shortcuts](help:shortcut
   tab or list entry). Each swipe triggers once, and the return stroke is ignored.
 - **Two raised fingers held up or down**: scroll continuously. Scrolling stops as soon as your
   fingers relax, your hand leaves the frame, or the context changes.
+- **Pinch tap**: touch thumb and index finger, hold still for about a third of a second, then
+  release. Opens the highlighted item in a list, the backlinks panel or the graph, like **Enter**.
+  It does nothing in the editor.
+- **Pinch and drag**: pinch, hold still briefly, then move your hand to move the graph view. It
+  works only in the graph; elsewhere the status bar says it has no effect there.
+
+## Pause and resume by hand (optional)
+
+*Palm, then fist*: hold an open palm still for about a second, then close it into a fist and hold.
+This pauses gesture control, and the same movement resumes it. It is **off** by default, because
+it can happen by accident while talking. Turn it on in *Settings › Gestures* (the gesture
+*Palm, then fist*). `F8` always works.
 
 ## Which hand
 

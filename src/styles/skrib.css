@@ -120,3 +120,18 @@
 
 /* focus visibility for keyboard users */
 .list-view:focused, .tree-view:focused, .text-field:focused { -fx-background-insets: 0; }
+
+/* ---- links: backlinks panel, problems, graph ------------------------------------------- */
+.backlinks-panel { -fx-background-color: -skrib-chrome; -fx-border-color: transparent transparent transparent -skrib-border; }
+.backlinks-panel .list-view { -fx-background-color: -skrib-surface; }
+.panel-subheader { -fx-text-fill: -skrib-muted; -fx-font-size: 0.92em; -fx-font-weight: bold; -fx-padding: 6 0 0 0; }
+.link-problem { -fx-text-fill: -skrib-warn; }
+.list-cell.link-problem:selected { -fx-text-fill: -skrib-accent-text; }
+.tag-chip { -fx-background-color: -skrib-hover; -fx-background-radius: 10; -fx-padding: 2 8 2 8;
+  -fx-text-fill: -skrib-text; -fx-font-size: 0.92em; -fx-cursor: hand; }
+.tag-chip:hover, .tag-chip:focused { -fx-background-color: -skrib-accent; -fx-text-fill: -skrib-accent-text; }
+.link-button { -fx-background-color: transparent; -fx-text-fill: -skrib-warn; -fx-padding: 4 0 0 0; -fx-cursor: hand; -fx-underline: true; }
+.graph-pane { -fx-background-color: -skrib-surface; }
+.graph-toolbar { -fx-background-color: -skrib-chrome; -fx-border-color: transparent transparent -skrib-border transparent; }
+.graph-status { -fx-text-fill: -skrib-muted; -fx-padding: 2 8 4 8; -fx-font-size: 0.92em; }
+#graphCanvas:focused { -fx-effect: innershadow(gaussian, -skrib-accent, 3, 1, 0, 0); }

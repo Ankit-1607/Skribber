@@ -34,7 +34,8 @@ public final class GestureController implements ActionHandler {
 
   /** Where gestures act. */
   public enum UiContext {
-    EDITOR("Editor"), NOTES("Notes list"), VAULTS("Vaults"), SEARCH("Search results"), GRAPH("Graph"), HELP("Help"), NONE("Nothing");
+    EDITOR("Editor"), NOTES("Notes list"), VAULTS("Vaults"), SEARCH("Search results"), BACKLINKS("Backlinks"), GRAPH("Graph"),
+    HELP("Help"), NONE("Nothing");
 
     public final String label;
 
@@ -150,14 +151,14 @@ public final class GestureController implements ActionHandler {
     editor.put(GestureAction.SCROLL_DOWN_STEP, "editor.scrollDown");
     editor.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
     editor.put(GestureAction.SAVE_NOTE, "note.save");
-    for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.GRAPH, UiContext.HELP}) {
+    for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.BACKLINKS, UiContext.GRAPH, UiContext.HELP}) {
       Map<GestureAction, String> m = routes.get(c);
       m.put(GestureAction.NEXT_NOTE, "context.next");
       m.put(GestureAction.PREV_NOTE, "context.prev");
       m.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
     }
     // select = Enter on the focused list / graph node; never in the editor (a pinch while writing)
-    for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.GRAPH}) {
+    for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.BACKLINKS, UiContext.GRAPH}) {
       routes.get(c).put(GestureAction.SELECT, "context.open");
     }
     routes.get(UiContext.GRAPH).put(GestureAction.ZOOM_IN, "graph.zoomIn");

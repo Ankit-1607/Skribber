@@ -125,6 +125,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private final StackPane editorArea = new StackPane();
   private final VBox emptyState = new VBox();
   private final SplitPane split = new SplitPane();
+  private final skrib.ui.main.LinkService links = new skrib.ui.main.LinkService(Platform::runLater);
+  private skrib.ui.main.BacklinksPanel backlinks;
+  private skrib.ui.main.GraphPane graph;
+  private skrib.ui.main.ProblemsWindow problemsWindow;
+  private final javafx.animation.PauseTransition linkRefresh = new javafx.animation.PauseTransition(Duration.millis(250));
+  private boolean backlinksVisible;
+  private boolean graphVisible;
   private final Label wordCount = new Label("");
   private final Label saveStatus = new Label("");
   private final Label feedback = new Label("");
@@ -199,7 +206,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     });
     buildEmptyState();
     editorArea.getStyleClass().add("editor-area");
-    editorArea.getChildren().addAll(tabs, emptyState);
+    buildLinkViews();
+    editorArea.getChildren().addAll(tabs, emptyState, graph.node());
     split.getItems().addAll(sidebar.node(), editorArea);
     split.setDividerPositions(settings().sidebarDivider);
     SplitPane.setResizableWithParent(sidebar.node(), false);
@@ -211,6 +219,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     root.setBottom(buildStatusBar());
     searchDebounce.setOnFinished(e -> runSearch());
     feedbackTimer.setOnFinished(e -> feedback.setText(""));
+    addToolbarAction("view.graph", "Graph", Icons.GRAPH);
     gestures.setViewListener(this::showGestureView);
     gestures.service().addStatusListener(st -> Platform.runLater(() -> onGestureStatus(st)));
     autosaveTicker.play();
@@ -323,6 +332,29 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("app.settings", "Settings…").category("Hands Free").shortcut(Shortcuts.SETTINGS).run(this::openSettings));
     reg(AppAction.of("gestures.diagnostics", "Diagnostics…").category("Hands Free").shortcut(Shortcuts.DIAGNOSTICS)
         .run(() -> DiagnosticsWindow.show(stage, gestures.service())));
+    // ---- links & graph
+    reg(AppAction.of("view.graph", "Graph view").category("View").shortcut(Shortcuts.GRAPH)
+        .description("Show the notes and their [[links]] as a graph").run(this::toggleGraph));
+    reg(AppAction.of("view.graphLocal", "Graph of the current note").category("View").enabledWhen(() -> currentTab() != null)
+        .run(() -> {
+          showGraph(true);
+          graph.setLocal(true);
+        }));
+    reg(AppAction.of("view.backlinks", "Show/hide backlinks panel").category("View").shortcut(Shortcuts.BACKLINKS)
+        .run(this::toggleBacklinks));
+    reg(AppAction.of("vault.brokenLinks", "Broken links…").category("Vault").run(this::showProblems));
+    reg(AppAction.of("links.cancelIndexing", "Cancel link indexing").category("Vault").enabledWhen(links::isIndexing)
+        .run(() -> {
+          links.cancelIndexing();
+          flash("Link indexing cancelled — links, backlinks and graph may be incomplete until Vault › Refresh");
+        }));
+    reg(AppAction.of("graph.zoomIn", "Graph: zoom in").category("Graph").enabledWhen(() -> graphVisible).gestureSafe()
+        .run(() -> graph.zoom(1.25)));
+    reg(AppAction.of("graph.zoomOut", "Graph: zoom out").category("Graph").enabledWhen(() -> graphVisible).gestureSafe()
+        .run(() -> graph.zoom(0.8)));
+    reg(AppAction.of("graph.reset", "Graph: fit to window").category("Graph").enabledWhen(() -> graphVisible).gestureSafe()
+        .run(() -> graph.reset()));
+
     // ---- help
     reg(AppAction.of("help.open", "Help").category("Help").shortcut(Shortcuts.HELP).run(this::showHelp));
     reg(AppAction.of("help.shortcuts", "Keyboard shortcuts").category("Help").run(this::showShortcuts));
@@ -380,7 +412,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     edit.getItems().addAll(item("edit.find"), item("view.palette"));
 
     Menu vault = new Menu("_Vault");
-    vault.getItems().addAll(item("vault.open"), item("vault.create"), item("vault.close"), item("vault.refresh"));
+    vault.getItems().addAll(item("vault.open"), item("vault.create"), item("vault.close"), item("vault.refresh"),
+        new SeparatorMenuItem(), item("vault.brokenLinks"), item("links.cancelIndexing"));
 
     Menu view = new Menu("V_iew");
     Menu sort = new Menu("Sort notes");
@@ -396,7 +429,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     CheckMenuItem reduced = new CheckMenuItem("Reduced motion");
     reduced.setOnAction(e -> actions.run("view.reducedMotion", ActionRegistry.Source.MENU));
     menuRefreshers.add(() -> reduced.setSelected(settings().reducedMotion));
-    view.getItems().addAll(item("view.toggleSidebar"), item("view.search"), item("view.palette"), new SeparatorMenuItem(),
+    view.getItems().addAll(item("view.toggleSidebar"), item("view.backlinks"), item("view.graph"), item("view.graphLocal"),
+        item("view.search"), item("view.palette"), new SeparatorMenuItem(),
         item("view.zoomIn"), item("view.zoomOut"), item("view.zoomReset"), new SeparatorMenuItem(), sort, item("note.togglePin"),
         themeMenu, reduced);
 
@@ -510,7 +544,11 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     cameraLabel.getStyleClass().add("camera-off");
     Region gap = new Region();
     HBox.setHgrow(gap, Priority.ALWAYS);
-    bar.getChildren().addAll(wordCount, saveStatus, feedback, gap, contextLabel, gestureStatus, cameraLabel);
+    indexStatus.setId("indexStatus");
+    indexStatus.setTooltip(new Tooltip("Click to cancel link indexing"));
+    indexStatus.setOnAction(e -> actions.run("links.cancelIndexing", ActionRegistry.Source.MENU));
+    setIndexStatus("");
+    bar.getChildren().addAll(wordCount, saveStatus, feedback, indexStatus, gap, contextLabel, gestureStatus, cameraLabel);
     return bar;
   }
 
@@ -535,9 +573,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   private void updateEmptyState() {
     boolean none = tabs.getTabs().isEmpty();
-    emptyState.setVisible(none);
-    emptyState.setManaged(none);
-    tabs.setVisible(!none);
+    emptyState.setVisible(none && !graphVisible);
+    emptyState.setManaged(none && !graphVisible);
+    tabs.setVisible(!none && !graphVisible);
     if (none) {
       wordCount.setText("");
       setSaveStatus("", "save-ok");
@@ -770,6 +808,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     Settings.VaultEntry e = entry(v);
     e.expanded = new ArrayList<>(v == sidebar.shownVault() ? sidebar.expandedFolders() : new HashSet<>(e.expanded));
     vaultStates.remove(v.key());
+    links.closeVault(v);
     Optional<Workspace.Vault> next = workspace.close(v);
     refreshVaultList();
     next.ifPresentOrElse(this::showVault, () -> sidebar.setVaults(workspace.vaults(), null));
@@ -832,6 +871,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       }
       st.root = node;
       st.notes = NoteIndex.flattenNotes(node);
+      links.sync(v);
       if (workspace.active().orElse(null) == v) {
         Path sel = select != null ? select : (currentTab() != null && currentTab().vault() == v ? currentTab().file() : null);
         sidebar.showTree(v, node, new HashSet<>(entry(v).expanded), sel);
@@ -853,6 +893,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       case "rename" -> Dialogs.text(stage, "Rename vault", "Display name for " + v.root() + " (the folder is not renamed):", v.name())
           .ifPresent(n -> {
             v.rename(n);
+            links.sync(v);
             refreshVaultList();
             forEachTab(NoteTab::refreshLabels);
             persistSession();
@@ -1038,9 +1079,162 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     }, "Could not back up the note, so editing stays disabled.", null);
   }
 
+  // ================================================================== links, backlinks, graph
+  private void buildLinkViews() {
+    backlinks = new skrib.ui.main.BacklinksPanel(new skrib.ui.main.BacklinksPanel.Actions() {
+      @Override public void openNote(skrib.links.NoteKey key) { openKey(key); }
+      @Override public void followLink(skrib.links.LinkRef ref) { followRef(backlinks.shownNote(), ref); }
+      @Override public void tagSelected(String tag) {
+        showGraph(true);
+        graph.setTagFilter(tag);
+      }
+      @Override public void showProblems() { MainWindow.this.showProblems(); }
+    });
+    graph = new skrib.ui.main.GraphPane(new skrib.ui.main.GraphPane.Host() {
+      @Override public skrib.links.LinkIndex index() { return links.index(); }
+      @Override public skrib.links.NoteKey currentNote() { return currentKey(); }
+      @Override public void open(skrib.links.NoteKey key) { openKey(key); }
+      @Override public void openPlaceholder(skrib.graph.GraphModel.Node node) {
+        if (node.kind() == skrib.graph.GraphModel.Kind.CLOSED_VAULT) {
+          Dialogs.info(stage, "Vault not open", "Links point to the vault \"" + node.vaultName() + "\", which is not open.\n\n"
+              + "Open it with Vault › Open vault… to see those notes.");
+          return;
+        }
+        // a missing note: same confirmation path as following the link in the editor
+        Workspace.Vault v = workspace.byKey(node.vaultId()).orElse(workspace.active().orElse(null));
+        if (v != null) openLinkIn(node.title(), v, null);
+      }
+      @Override public String vaultColor(String vaultId) {
+        return workspace.byKey(vaultId).map(MainWindow.this::vaultColor).orElse("#888888");
+      }
+    });
+    graph.node().setVisible(false);
+    setGraphContextCheck(n -> graphVisible && graph.contains(n));
+    setContextPan((ctx, d) -> {
+      if (ctx != UiContext.GRAPH || !graphVisible) return false;
+      graph.pan(d[0], d[1]);
+      return true;
+    });
+    setContextNav((ctx, d) -> {
+      if (ctx == UiContext.GRAPH) graph.moveSelection(d);
+    });
+    setContextActivate(ctx -> {
+      if (ctx == UiContext.GRAPH) graph.openSelected();
+    });
+    setContextScroll((ctx, px) -> {
+      if (ctx == UiContext.GRAPH) graph.pan(0, -px);
+    });
+    linkRefresh.setOnFinished(e -> refreshLinkViews());
+    links.setListener(new skrib.ui.main.LinkService.Listener() {
+      @Override public void indexChanged() { linkRefresh.playFromStart(); }
+      @Override public void progress(String vault, int done, int total, boolean finished, boolean cancelled) {
+        if (!finished) setIndexStatus("Indexing links in " + vault + "… " + done + "/" + total);
+        else {
+          setIndexStatus("");
+          if (!cancelled && total > 0) flash("Links indexed: " + vault + " (" + total + " notes)");
+        }
+        refreshMenus();
+      }
+    });
+  }
+
+  private void setIndexStatus(String text) {
+    indexStatus.setText(text);
+    indexStatus.setVisible(!text.isEmpty());
+    indexStatus.setManaged(!text.isEmpty());
+  }
+
+  private final javafx.scene.control.Hyperlink indexStatus = new javafx.scene.control.Hyperlink();
+
+  /** Backlinks panel, problems view and (if shown) the graph follow the index and the current note. */
+  private void refreshLinkViews() {
+    skrib.links.NoteKey cur = currentKey();
+    if (backlinksVisible) {
+      backlinks.show(cur, links.index(), skrib.ui.main.BacklinksPanel.labels(links.index(), cur),
+          cur != null && links.isIndexed(cur.vaultId()));
+    }
+    if (graphVisible) graph.refresh();
+    if (problemsWindow != null && problemsWindow.isShowing()) problemsWindow.refresh();
+  }
+
+  private skrib.links.NoteKey currentKey() {
+    NoteTab t = currentTab();
+    return t == null || !workspace.vaults().contains(t.vault()) ? null : links.key(t.vault(), t.file());
+  }
+
+  private void openKey(skrib.links.NoteKey key) {
+    Optional<Path> f = links.index().file(key);
+    if (f.isPresent() && Files.isRegularFile(f.get())) {
+      if (graphVisible) showGraph(false);
+      openNote(Workspace.canonical(f.get()));
+    }
+    else flash("That note no longer exists");
+  }
+
+  private void toggleGraph() {
+    showGraph(!graphVisible);
+  }
+
+  private void showGraph(boolean show) {
+    if (show == graphVisible) {
+      if (show) graph.focus();
+      return;
+    }
+    graphVisible = show;
+    graph.node().setVisible(show);
+    tabs.setVisible(!show);
+    if (show) {
+      emptyState.setVisible(false);
+      graph.open();
+      graph.focus();
+    } else {
+      updateEmptyState();
+      if (currentTab() != null) currentTab().editor().focusEditor();
+    }
+    gestures.contextChanged();
+    refreshMenus();
+  }
+
+  private void toggleBacklinks() {
+    backlinksVisible = !backlinksVisible;
+    if (backlinksVisible) {
+      split.getItems().add(backlinks.node());
+      SplitPane.setResizableWithParent(backlinks.node(), false);
+      split.setDividerPosition(split.getDividers().size() - 1, 0.78);
+      refreshLinkViews();
+    } else {
+      split.getItems().remove(backlinks.node());
+    }
+    refreshMenus();
+  }
+
+  private void showProblems() {
+    if (problemsWindow == null) {
+      problemsWindow = new skrib.ui.main.ProblemsWindow(stage, theme, links.index(),
+          k -> links.index().vault(k.vaultId()).map(v -> v.name() + " › ").orElse("") + k.pathWithoutExtension(),
+          this::openKey, this::followRef);
+    }
+    problemsWindow.show();
+  }
+
+  /** Follow a parsed link from a note through the index (same behaviour as Ctrl+click in the editor). */
+  private void followRef(skrib.links.NoteKey from, skrib.links.LinkRef ref) {
+    Workspace.Vault v = from == null ? workspace.active().orElse(null) : workspace.byKey(from.vaultId()).orElse(null);
+    if (v == null) return;
+    Path fromFile = from == null ? null : links.index().file(from).orElse(null);
+    String raw = ref.raw();
+    if (raw.startsWith("[[") && raw.endsWith("]]")) raw = raw.substring(2, raw.length() - 2); // openLinkIn takes the inner text
+    openLinkIn(raw, v, fromFile);
+  }
+
   // ---- links (title-based resolution; see docs/LINKS.md)
   /** Titles for [[ autocomplete: same vault first, prefix before substring. */
   List<String> linkSuggestions(String prefix, Workspace.Vault from, int limit) {
+    if (links.isIndexed(from.key())) {
+      List<String> out = new ArrayList<>();
+      for (skrib.links.LinkIndex.Suggestion sg : links.index().suggest(prefix == null ? "" : prefix, from.key(), limit)) out.add(sg.linkText());
+      return out;
+    }
     String q = prefix == null ? "" : prefix.strip().toLowerCase(Locale.ROOT);
     List<String> starts = new ArrayList<>();
     List<String> contains = new ArrayList<>();
@@ -1110,15 +1304,52 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   /** Open the note an internal link points to; offer to create it (explicit confirmation) if missing. */
   void openLink(String raw, NoteTab from) {
-    LinkTarget lt = LinkTarget.parse(raw);
     Workspace.Vault fromVault = from != null ? from.vault() : workspace.active().orElse(null);
     if (fromVault == null) return;
+    openLinkIn(raw, fromVault, from != null ? from.file() : null);
+  }
+
+  /** Follow [[raw]] written in {@code fromFile} (may be null) of {@code fromVault}. */
+  void openLinkIn(String raw, Workspace.Vault fromVault, Path fromFile) {
+    LinkTarget lt = LinkTarget.parse(raw);
     if (lt.vault() != null && workspace.byName(lt.vault()).isEmpty()) {
       Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + lt.vault() + "\", which is not open.\n\n"
           + "Open that vault (Vault › Open Vault…) to follow the link.");
       return;
     }
-    List<Path> hits = resolveLink(lt, fromVault, from != null ? from.file() : null);
+    if (links.isIndexed(fromVault.key()) && fromFile != null) {
+      List<skrib.links.LinkRef> refs = skrib.links.LinkParser.parse("[[" + raw + "]]");
+      if (!refs.isEmpty()) {
+        skrib.links.Resolution r = links.index().resolve(refs.get(0), links.key(fromVault, fromFile));
+        switch (r) {
+          case skrib.links.Resolution.Resolved res -> {
+            if (!res.alternatives().isEmpty()) {
+              flash((res.alternatives().size() + 1) + " notes are called \"" + lt.target() + "\" — opened the closest; use [[folder/"
+                  + lt.target() + "]] to be exact");
+            }
+            openKey(res.target());
+            return;
+          }
+          case skrib.links.Resolution.Ambiguous amb -> {
+            List<String> choices = amb.candidates().stream().map(skrib.links.NoteKey::relPath).toList();
+            javafx.scene.control.ChoiceDialog<String> cd = new javafx.scene.control.ChoiceDialog<>(choices.get(0), choices);
+            cd.initOwner(stage);
+            cd.setTitle("Which note?");
+            cd.setHeaderText(choices.size() + " notes match \"" + lt.target() + "\" equally well.");
+            cd.setContentText("Open:");
+            cd.showAndWait().ifPresent(c -> amb.candidates().stream().filter(k -> k.relPath().equals(c)).findFirst().ifPresent(this::openKey));
+            return;
+          }
+          case skrib.links.Resolution.VaultNotOpen vno -> {
+            Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + vno.vaultName() + "\", which is not open.\n\n"
+                + "Open that vault (Vault › Open vault…) to follow the link.");
+            return;
+          }
+          case skrib.links.Resolution.Unresolved u -> { } // fall through to "create?"
+        }
+      }
+    }
+    List<Path> hits = links.isIndexed(fromVault.key()) ? List.of() : resolveLink(lt, fromVault, fromFile);
     if (!hits.isEmpty()) {
       if (hits.size() > 1) flash(hits.size() + " notes are called \"" + lt.target() + "\" — opened the closest; use [[folder/" + lt.target() + "]] to be exact");
       openNote(hits.get(0));
@@ -1136,7 +1367,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       return;
     }
     Path dir = lt.target().contains("/") ? target.root().resolve(lt.target().substring(0, lt.target().lastIndexOf('/')))
-        : (from != null && from.vault() == target ? from.file().getParent() : target.root());
+        : (fromFile != null && fromVault == target ? fromFile.getParent() : target.root());
     if (!NoteFiles.isInside(target.root(), dir.resolve(title + ".html")) ) {
       Dialogs.error(stage, "Cannot create note", "The link points outside the vault.");
       return;
@@ -1176,6 +1407,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       showVault(t.vault());
     }
     sidebar.select(t.file());
+    refreshLinkViews();
     showWordCount(t.editor().wordCountProperty().get());
     setSaveStatus(t.isDirty() ? "Unsaved changes" : t.saveStatus(), t.isDirty() ? "save-dirty" : "save-ok");
     updateTitle();
@@ -1314,6 +1546,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
           }
           updateTitle();
           LOG.info("note saved (" + content.length() + " chars, " + (manual ? "manual" : "auto") + ")");
+          if (workspace.vaults().contains(t.vault())) links.noteSaved(t.vault(), file, content);
           result.complete(true);
         }
         case CONFLICT -> resolveConflict(t, manual).thenAccept(result::complete);
@@ -1548,6 +1781,59 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       }
       Path target = file.resolveSibling(newTitle + ext);
       if (tab.isPresent() && tab.get().isDirty() && !resolveUnsaved(List.of(tab.get()), "Rename")) return;
+      if (!caseOnly && links.isIndexed(v.key())) {
+        skrib.links.NoteKey fromKey = links.key(v, file);
+        skrib.links.NoteKey toKey = links.key(v, target);
+        links.call(() -> skrib.links.RenameRefactor.plan(links.index(), fromKey, toKey)).whenComplete((plan, err) -> Platform.runLater(() -> {
+          if (err != null) {
+            LOG.warning("rename link plan failed: " + err.getClass().getSimpleName());
+            if (!Dialogs.confirm(stage, "Rename note", "Links to this note could not be checked, so they will not be updated.\n\nRename anyway?",
+                "Rename")) return;
+            performRename(v, file, target, false, tab, null);
+            return;
+          }
+          performRename(v, file, target, false, tab, plan);
+        }));
+        return;
+      }
+      performRename(v, file, target, caseOnly, tab, null);
+      return;
+    }
+  }
+
+  /**
+   * Move the file (never overwriting), then - if the user agrees - rewrite links that pointed to it.
+   * Edited notes are backed up by NoteStore first; open affected tabs are saved before and reloaded after.
+   */
+  private void performRename(Workspace.Vault v, Path file, Path target, boolean caseOnly, Optional<NoteTab> tab,
+                             skrib.links.RenameRefactor.Plan plan) {
+    boolean update = false;
+    if (plan != null && plan.linkCount() > 0) {
+      int notes = plan.edits().size();
+      ButtonType yes = new ButtonType("Rename and update links", ButtonBar.ButtonData.YES);
+      ButtonType only = new ButtonType("Rename only", ButtonBar.ButtonData.NO);
+      javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+          plan.linkCount() + " link" + (plan.linkCount() == 1 ? "" : "s") + " in " + notes + " note" + (notes == 1 ? "" : "s")
+              + " point to \"" + NoteFiles.title(file.getFileName().toString()) + "\".\n\nUpdate them to \""
+              + NoteFiles.title(target.getFileName().toString()) + "\"? Each changed note is backed up first."
+              + (plan.skipped().isEmpty() ? "" : "\n\n" + plan.skipped().size() + " occurrence(s) cannot be updated automatically and will be listed afterwards."),
+          yes, only, ButtonType.CANCEL);
+      a.initOwner(stage);
+      a.setTitle("Rename note");
+      a.setHeaderText(null);
+      Optional<ButtonType> c = a.showAndWait();
+      if (c.isEmpty() || c.get() == ButtonType.CANCEL) return;
+      update = c.get() == yes;
+      if (update) {
+        List<NoteTab> affected = new ArrayList<>();
+        for (skrib.links.RenameRefactor.FileEdit e : plan.edits()) {
+          tabFor(Workspace.canonical(e.readFrom())).filter(NoteTab::isDirty).ifPresent(affected::add);
+        }
+        if (!affected.isEmpty() && !resolveUnsaved(affected, "Update links")) return;
+      }
+    }
+    boolean doUpdate = update;
+    {
       ioThen(() -> {
         if (caseOnly) {
           Path tmp = file.resolveSibling(AtomicFiles.TEMP_PREFIX + "rename-" + System.nanoTime());
@@ -1563,12 +1849,59 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
           t.setStamp(NoteTab.DiskStamp.of(moved));
         });
         replacePathReferences(file, moved);
-        scanVault(v, moved);
         persistSession();
-        flash("Renamed to " + moved.getFileName());
+        if (plan == null) {
+          scanVault(v, moved);
+          flash("Renamed to " + moved.getFileName());
+          return;
+        }
+        skrib.links.NoteKey fromKey = plan.from();
+        skrib.links.NoteKey toKey = plan.to();
+        links.call(() -> {
+          links.index().rename(fromKey, toKey);
+          if (!doUpdate) return null;
+          skrib.links.RenameRefactor.ApplyResult res = skrib.links.RenameRefactor.apply(plan,
+              skrib.links.RenameRefactor.storeWriter(context.notes(), links.index()));
+          for (skrib.links.NoteKey k : res.written()) skrib.links.NoteScanner.reindex(links.index(), k);
+          return res;
+        }).whenComplete((res, err) -> Platform.runLater(() -> {
+          links.fireChanged();
+          scanVault(v, moved);
+          if (err != null) {
+            LOG.warning("link update failed: " + err.getClass().getSimpleName());
+            Dialogs.error(stage, "Links not updated", "The note was renamed, but updating links failed: " + err.getMessage()
+                + "\n\nBackups of any changed notes are available (File › Restore current note from backup…).");
+            return;
+          }
+          if (res == null) {
+            flash("Renamed to " + moved.getFileName() + " (links not changed)");
+            return;
+          }
+          for (skrib.links.NoteKey k : res.written()) {
+            links.index().file(k).map(Workspace::canonical).flatMap(this::tabFor).ifPresent(this::reloadFromDisk);
+          }
+          List<String> skippedLines = new ArrayList<>();
+          plan.skipped().forEach(sk -> skippedLines.add(sk.note().relPath() + ": " + sk.link() + " — " + sk.reason()));
+          res.skipped().forEach(sk -> skippedLines.add(sk.note().relPath() + ": " + sk.reason()));
+          flash("Renamed to " + moved.getFileName() + "; updated links in " + res.written().size() + " note(s)");
+          if (!skippedLines.isEmpty()) {
+            Dialogs.info(stage, "Some links need attention", "These links were not updated automatically:\n\n"
+                + String.join("\n", skippedLines.subList(0, Math.min(20, skippedLines.size())))
+                + (skippedLines.size() > 20 ? "\n… and " + (skippedLines.size() - 20) + " more (Vault › Broken links…)" : ""));
+          }
+        }));
       }, "The note could not be renamed.", null);
-      return;
     }
+  }
+
+  /** Replace a clean tab's content with the file on disk (after Skrib itself edited the file). */
+  private void reloadFromDisk(NoteTab t) {
+    if (t.isDirty()) return; // never discard edits; the external-change check will offer a choice
+    ioThen(() -> new Object[] {context.notes().read(t.file()), NoteTab.DiskStamp.of(t.file())}, r -> {
+      t.editor().load((String) r[0], isPlainText(t.file()), t.file(), t.vault().root());
+      t.setStamp((NoteTab.DiskStamp) r[1]);
+      t.externallyChanged = false;
+    }, "Could not reload the note.", null);
   }
 
   /** Keep recents and favourites pointing at a renamed/moved note. */
@@ -1966,6 +2299,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         if (isInside(f, sidebar.treeNode())) return UiContext.NOTES;
       }
       if (graphContextCheck != null && graphContextCheck.test(f)) return UiContext.GRAPH;
+      if (backlinks != null && backlinksVisible && backlinks.contains(f)) return UiContext.BACKLINKS;
     }
     return currentTab() != null ? UiContext.EDITOR : UiContext.NONE;
   }
@@ -1982,6 +2316,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       case NOTES -> scrollControl(sidebar.treeNode(), px);
       case SEARCH -> scrollControl(sidebar.resultsNode(), px);
       case VAULTS -> { } // never scroll/switch vaults continuously
+      case BACKLINKS -> scrollControl(backlinks.outgoingList().isFocused() ? backlinks.outgoingList() : backlinks.incomingList(), px);
       default -> {
         if (contextScroll != null) contextScroll.accept(ctx, px);
       }
@@ -2012,6 +2347,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         int n = l.getItems().size();
         if (n > 0) l.getFocusModel().focus(Math.max(0, Math.min(n - 1, l.getFocusModel().getFocusedIndex() + d)));
       }
+      case BACKLINKS -> backlinks.moveFocused(d);
       case GRAPH, HELP -> {
         if (contextNav != null) contextNav.accept(currentContext(), d);
       }
@@ -2025,6 +2361,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       case NOTES -> sidebar.activateSelection();
       case SEARCH -> sidebar.activateResult();
       case VAULTS -> sidebar.activateFocusedVault();
+      case BACKLINKS -> backlinks.activateFocused();
       case GRAPH, HELP -> {
         if (contextActivate != null) contextActivate.accept(currentContext());
       }
@@ -2194,6 +2531,15 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   /** Test hook. */
   public skrib.ui.main.HelpWindow helpWindow() { return helpWindow; }
 
+  /** Test hooks. */
+  public ActionRegistry actionsForTest() { return actions; }
+
+  public skrib.ui.main.LinkService linksForTest() { return links; }
+
+  public skrib.ui.main.GraphPane graphForTest() { return graph; }
+
+  public skrib.ui.main.ProblemsWindow problemsForTest() { return problemsWindow; }
+
   private void showHelp() { showHelpTopic(null); }
 
   private void showShortcuts() { showHelpTopic(skrib.help.HelpContent.SHORTCUTS); }
@@ -2229,6 +2575,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   /** Application stop: stop the gesture worker (no orphans); pending saves are flushed by AppContext. */
   public void shutdown() {
     closed = true;
+    links.close();
+    if (graph != null) graph.close();
     autosaveTicker.stop();
     if (gestures != null) {
       try {

@@ -31,6 +31,7 @@ public final class Shortcuts {
   public static final String PREV_TAB = "prevTab";
   public static final String OPEN_VAULT = "openVault";
   public static final String GRAPH = "graph";
+  public static final String BACKLINKS = "backlinks";
 
   public static final Map<String, String> DEFAULTS;
   public static final Map<String, String> LABELS;
@@ -60,6 +61,7 @@ public final class Shortcuts {
     put(d, l, PREV_TAB, "Ctrl+Shift+Tab", "Previous tab");
     put(d, l, OPEN_VAULT, "Shortcut+Shift+O", "Open vault");
     put(d, l, GRAPH, "Shortcut+G", "Graph view");
+    put(d, l, BACKLINKS, "Shortcut+Shift+B", "Show/hide backlinks panel");
     DEFAULTS = Collections.unmodifiableMap(d);
     LABELS = Collections.unmodifiableMap(l);
   }

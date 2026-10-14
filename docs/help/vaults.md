@@ -22,9 +22,11 @@ folders open, but notes in them cannot be saved.
 
 Skrib only adds files when a feature needs them:
 
-- `attachments/` holds images you insert into notes.
-- `.skrib/` holds the vault's link index and similar caches. It can be deleted safely and will be
-  rebuilt.
+- `attachments/` holds images you insert into notes. It is created the first time you insert one.
+
+The link index (backlinks, tags, graph) is kept in memory and rebuilt when a vault is opened, so
+it adds nothing to the vault. A `.skrib/` folder is reserved for future per-vault data and is
+ignored when listing notes.
 
 Your notes are never rewritten to add metadata. Settings, session state and **backups** live in
 your user profile (`%APPDATA%\Skrib`), outside the vault.
