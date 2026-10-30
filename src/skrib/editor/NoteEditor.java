@@ -219,6 +219,12 @@ public final class NoteEditor extends StackPane {
 
   public long version() { return version; }
 
+  /** The loaded content came from a recovery draft: it is an unsaved edit of the file on disk. */
+  public void markRecovered() {
+    version = Math.max(version, 1);
+    dirty.set(version != savedVersion);
+  }
+
   public void markSaved(long savedAt) {
     savedVersion = Math.max(savedVersion, savedAt);
     dirty.set(version != savedVersion);

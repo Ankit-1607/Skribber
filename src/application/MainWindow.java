@@ -131,6 +131,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private skrib.ui.main.ProblemsWindow problemsWindow;
   private final javafx.animation.PauseTransition linkRefresh = new javafx.animation.PauseTransition(Duration.millis(250));
   private boolean backlinksVisible;
+  private skrib.notes.DraftStore drafts;
+  /** Per tab: {last seen editor version, time of last change, version written as a draft (-1 = none)}. */
+  private final Map<NoteTab, long[]> draftState = new java.util.IdentityHashMap<>();
+  static final long DRAFT_DELAY_MS = 2000;
   private boolean graphVisible;
   private final Label wordCount = new Label("");
   private final Label saveStatus = new Label("");
@@ -186,6 +190,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     sidebar.setVaultColors(this::vaultColor);
     sidebar.setHitLabel(p -> workspace.vaultFor(p).map(v -> v.name() + " › " + v.root().relativize(p).toString().replace('\\', '/'))
         .orElse(p.getFileName().toString()));
+    drafts = new skrib.notes.DraftStore(context.paths().home());
     autosaveTicker = new Timeline(new KeyFrame(Duration.millis(400), e -> autosaveTick()));
     autosaveTicker.setCycleCount(Timeline.INDEFINITE);
   }
@@ -247,6 +252,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     if (!settings().showNotesList) toggleSidebar();
     restoreSession();
     updateTitle();
+    Platform.runLater(this::offerRecovery);
     if (Boolean.getBoolean("skrib.autostartGestures") || "true".equalsIgnoreCase(System.getenv("SKRIB_AUTOSTART_GESTURES"))) {
       Platform.runLater(() -> gesturesToggleItem.setSelected(true));
     }
@@ -1435,6 +1441,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   }
 
   private void removeTab(NoteTab t) {
+    draftState.remove(t);
+    // a save in flight keeps the draft until it succeeds; otherwise the changes were saved before or
+    // explicitly discarded ("Don't save", note deleted), so the draft is obsolete
+    if (!t.saving) drafts.delete(t.file());
     t.editor().dispose();
     tabs.getTabs().remove(t);
   }
@@ -1547,6 +1557,11 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
           updateTitle();
           LOG.info("note saved (" + content.length() + " chars, " + (manual ? "manual" : "auto") + ")");
           if (workspace.vaults().contains(t.vault())) links.noteSaved(t.vault(), file, content);
+          if (!t.isDirty()) {
+            long[] d = draftState.get(t);
+            if (d != null) d[2] = -1;
+            io().execute(() -> drafts.delete(file));
+          }
           result.complete(true);
         }
         case CONFLICT -> resolveConflict(t, manual).thenAccept(result::complete);
@@ -1615,6 +1630,122 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         s[1] = now + 3_600_000L; // don't retry every tick if it fails
         saveTab(t, false).thenAccept(ok -> s[1] = System.currentTimeMillis());
       }
+    }
+    draftTick(now);
+  }
+
+  /** Crash-recovery drafts: unsaved content is copied to the profile ~2 s after typing stops. */
+  private void draftTick(long now) {
+    draftState.keySet().removeIf(t -> !tabs.getTabs().contains(t));
+    for (Tab tt : tabs.getTabs()) {
+      NoteTab t = (NoteTab) tt;
+      long v = t.editor().version();
+      long[] d = draftState.computeIfAbsent(t, k -> new long[] {v, now, -1});
+      if (v != d[0]) {
+        d[0] = v;
+        d[1] = now;
+        continue;
+      }
+      if (t.isDirty() && d[2] != v && now - d[1] >= DRAFT_DELAY_MS && !t.editor().isReadOnly()) {
+        d[2] = v;
+        String content = t.editor().getContent();
+        Path f = t.file();
+        Path root = t.vault().root();
+        io().execute(() -> {
+          try {
+            drafts.write(f, root, content);
+          } catch (IOException e) {
+            LOG.warning("recovery draft not written: " + e.getClass().getSimpleName());
+          }
+        });
+      } else if (!t.isDirty() && d[2] >= 0) {
+        d[2] = -1;
+        Path f = t.file();
+        io().execute(() -> drafts.delete(f));
+      }
+    }
+  }
+
+  /** Drafts left from an earlier session: offer to restore them as unsaved edits (files untouched). */
+  private void offerRecovery() {
+    ioThen(() -> drafts.list(), list -> {
+      if (list.isEmpty()) return;
+      StringBuilder sb = new StringBuilder("Skrib found unsaved changes to " + list.size() + " note" + (list.size() == 1 ? "" : "s")
+          + " from an earlier session (Skrib was closed unexpectedly or could not save):\n");
+      java.time.format.DateTimeFormatter fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm");
+      list.stream().limit(10).forEach(d -> sb.append("\n • ").append(workspace.vaultFor(d.note()).map(v -> v.name() + " › "
+          + v.root().relativize(Workspace.canonical(d.note())).toString().replace('\\', '/')).orElse(d.note().toString()))
+          .append("  (").append(java.time.Instant.ofEpochMilli(d.savedAt()).atZone(java.time.ZoneId.systemDefault()).format(fmt)).append(")"));
+      sb.append("\n\nRestore opens them as unsaved changes; your note files are not changed until you save.");
+      ButtonType restore = new ButtonType("Restore", ButtonBar.ButtonData.YES);
+      ButtonType discard = new ButtonType("Discard…", ButtonBar.ButtonData.NO);
+      ButtonType later = new ButtonType("Decide later", ButtonBar.ButtonData.CANCEL_CLOSE);
+      javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.WARNING, sb.toString(),
+          restore, discard, later);
+      a.initOwner(stage);
+      a.setTitle("Recover unsaved changes");
+      a.setHeaderText(null);
+      Optional<ButtonType> c = a.showAndWait();
+      if (c.isEmpty() || c.get() == later) return;
+      if (c.get() == discard) {
+        if (Dialogs.confirm(stage, "Discard recovered changes", "Permanently discard the recovered text of " + list.size()
+            + " note(s)? This cannot be undone.", "Discard")) {
+          list.forEach(drafts::delete);
+        }
+        return;
+      }
+      restoreDrafts(list);
+    }, "Recovery drafts could not be read.", null);
+  }
+
+  private void restoreDrafts(List<skrib.notes.DraftStore.Draft> list) {
+    List<String> notOpen = new ArrayList<>();
+    for (skrib.notes.DraftStore.Draft d : list) {
+      Path note = Workspace.canonical(d.note());
+      Optional<Workspace.Vault> v = workspace.vaultFor(note);
+      if (v.isEmpty() || !v.get().status().usable()) {
+        notOpen.add(d.note().toString());
+        continue; // keep the draft until its vault is open again
+      }
+      if (Files.isRegularFile(note)) {
+        Optional<NoteTab> existing = tabFor(note);
+        CompletableFuture<NoteTab> tab = existing.map(CompletableFuture::completedFuture).orElseGet(() -> openTab(v.get(), note, true));
+        tab.thenAccept(t -> {
+          if (t == null) return;
+          Runnable apply = () -> {
+            t.editor().load(d.content(), isPlainText(note), note, v.get().root());
+            t.editor().markRecovered();
+            t.setSaveStatus("Recovered — not saved yet");
+            if (t == currentTab()) setSaveStatus("Recovered changes — review and save (Ctrl+S)", "save-dirty");
+          };
+          if (t.editor().readyProperty().get()) apply.run();
+          else t.editor().readyProperty().addListener(new javafx.beans.value.ChangeListener<Boolean>() {
+            @Override public void changed(javafx.beans.value.ObservableValue<? extends Boolean> o, Boolean was, Boolean ready) {
+              if (ready) {
+                o.removeListener(this);
+                apply.run();
+              }
+            }
+          });
+        });
+      } else {
+        // the note was moved or deleted since: recover into a new note, never over another file
+        Path dir = Files.isDirectory(note.getParent()) && NoteFiles.isInside(v.get().root(), note) ? note.getParent() : v.get().root();
+        String title = NoteFiles.title(note.getFileName().toString()) + " (recovered)";
+        String ext = isPlainText(note) ? ".txt" : ".html";
+        ioThen(() -> {
+          Path created = NoteFiles.createNote(dir, NoteFiles.suggestTitle(dir, title) + ext, d.content());
+          drafts.delete(d);
+          return created;
+        }, created -> {
+          scanVault(v.get(), created);
+          openNote(created);
+        }, "The recovered text could not be saved as a new note; the draft is kept.", null);
+      }
+    }
+    if (!notOpen.isEmpty()) {
+      Dialogs.info(stage, "Some drafts kept", "These recovered notes belong to vaults that are not open, so their drafts are kept:\n\n"
+          + String.join("\n", notOpen) + "\n\nOpen the vault and restart Skrib to recover them.");
     }
   }
 
@@ -1849,6 +1980,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
           t.setStamp(NoteTab.DiskStamp.of(moved));
         });
         replacePathReferences(file, moved);
+        io().execute(() -> drafts.delete(file));
         persistSession();
         if (plan == null) {
           scanVault(v, moved);
@@ -2565,6 +2697,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     List<NoteTab> all = new ArrayList<>();
     forEachTab(all::add);
     if (!resolveUnsaved(all, "Exit")) return false;
+    for (NoteTab t : all) {
+      if (t.isDirty() && !t.saving) drafts.delete(t.file()); // explicitly not saved
+    }
     if (workspace.active().isPresent() && sidebar.shownVault() != null && workspace.vaults().contains(sidebar.shownVault())) {
       entry(sidebar.shownVault()).expanded = new ArrayList<>(sidebar.expandedFolders());
     }

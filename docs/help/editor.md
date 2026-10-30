@@ -38,3 +38,19 @@ Links between notes are described in [Links between notes](help:links).
 
 Each save keeps a versioned backup outside the vault. *File › Restore current note from backup…*
 lists them. Restoring also backs up the current version first.
+
+## If Skrib closes unexpectedly
+
+While a note has unsaved changes, Skrib keeps a recovery copy in your user profile
+(`%APPDATA%\Skrib\drafts`), about two seconds after you stop typing. The copy is removed when you
+save, or when you choose *Don't save*.
+
+If Skrib ends without saving (a crash or power cut), it offers the recovered changes at the next
+start:
+
+- **Restore** opens the notes with the recovered text as unsaved changes. Your note files are not
+  changed until you save. If the file was changed by another program in the meantime, saving asks
+  which version to keep.
+- If the note no longer exists, the text is saved as a new note named *… (recovered)*.
+- **Decide later** keeps the copies for the next start. **Discard…** deletes them after a second
+  confirmation.

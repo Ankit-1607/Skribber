@@ -52,6 +52,8 @@ public final class NoteEditorView implements EditorView {
 
   @Override public void focusEditor() { editor.focusEditor(); }
 
+  @Override public void markRecovered() { editor.markRecovered(); }
+
   @Override public void insertInternalLink(String target, String display) { editor.insertInternalLink(target, display); }
 
   @Override public boolean isReadOnly() { return editor.isReadOnly(); }

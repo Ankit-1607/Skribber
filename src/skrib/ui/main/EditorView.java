@@ -50,4 +50,7 @@ public interface EditorView {
   ReadOnlyStringProperty bannerProperty();
 
   default void dispose() {}
+
+  /** Treat the loaded content as unsaved (crash-recovery draft). */
+  default void markRecovered() {}
 }

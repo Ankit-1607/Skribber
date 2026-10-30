@@ -13,3 +13,5 @@ Skrib is local-first.
   deleted after the retention period set in *Settings › Privacy*.
 - **Deleting** a note or folder moves it to the Windows Recycle Bin, after confirmation.
 - **Backups** are kept per note in your user profile. *Settings › Notes & editor* sets how many.
+- **Recovery copies** of unsaved changes are kept in your user profile (`%APPDATA%\Skrib\drafts`)
+  until you save or discard them.
