@@ -40,6 +40,9 @@ public final class NoteExporter {
     for (int i = 6; i >= 1; i--) {
       s = s.replaceAll("(?is)<h" + i + "[^>]*>(.*?)</h" + i + ">", "\n\n" + "#".repeat(i) + " $1\n\n");
     }
+    s = s.replaceAll("(?is)<pre[^>]*>\\s*(?:<code[^>]*>)?(.*?)(?:</code>)?\\s*</pre>", "\n\n```\n$1\n```\n\n");
+    s = s.replaceAll("(?is)<code[^>]*>(.*?)</code>", "`$1`");
+    s = replaceImages(s);
     s = s.replaceAll("(?is)<(b|strong)(\\s[^>]*)?>(.*?)</\\1>", "**$3**");
     s = s.replaceAll("(?is)<(i|em)(\\s[^>]*)?>(.*?)</\\1>", "*$3*");
     s = replaceLinks(s);
@@ -51,6 +54,21 @@ public final class NoteExporter {
     s = HtmlText.unescape(s);
     s = s.replaceAll("[ \\t]+\\n", "\n").replaceAll("\\n{3,}", "\n\n");
     return s.strip() + "\n";
+  }
+
+  /** {@code <img src alt>} to {@code ![alt](src)}; relative attachment paths stay valid in the export. */
+  private static String replaceImages(String s) {
+    Matcher m = Pattern.compile("(?is)<img\\b[^>]*>").matcher(s);
+    StringBuilder sb = new StringBuilder();
+    while (m.find()) {
+      String tag = m.group();
+      Matcher src = Pattern.compile("(?is)\\bsrc\\s*=\\s*\"([^\"]*)\"").matcher(tag);
+      Matcher alt = Pattern.compile("(?is)\\balt\\s*=\\s*\"([^\"]*)\"").matcher(tag);
+      String rep = src.find() ? "![" + (alt.find() ? alt.group(1) : "") + "](" + src.group(1).replace(" ", "%20") + ")" : "";
+      m.appendReplacement(sb, Matcher.quoteReplacement(rep));
+    }
+    m.appendTail(sb);
+    return sb.toString();
   }
 
   private static String replaceLinks(String s) {

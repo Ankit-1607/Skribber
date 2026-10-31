@@ -291,6 +291,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("note.import", "Import (Markdown / text / HTML)…").category("Note").enabledWhen(this::hasUsableVault).run(this::importNotes));
     reg(AppAction.of("note.export", "Export current note…").category("Note").enabledWhen(() -> currentTab() != null).run(this::exportNote));
     reg(AppAction.of("vault.exportMarkdown", "Export vault as Markdown…").category("Vault").enabledWhen(this::hasUsableVault).run(this::exportVault));
+    reg(AppAction.of("vault.backupZip", "Back up vault as ZIP…").category("Vault").enabledWhen(this::hasUsableVault)
+        .description("Copy the whole vault (notes, folders, attachments) into one verified ZIP file").run(this::backupVaultZip));
+    reg(AppAction.of("vault.unusedAttachments", "Unused attachments…").category("Vault").enabledWhen(this::hasUsableVault)
+        .run(this::showUnusedAttachments));
     reg(AppAction.of("note.restoreBackup", "Restore current note from backup…").category("Note").enabledWhen(() -> currentTab() != null)
         .run(this::restoreBackup));
     reg(AppAction.of("note.quickSwitch", "Open note by name…").category("Navigate").shortcut(Shortcuts.QUICK_SWITCHER)
@@ -410,7 +414,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     });
     menuRefreshers.add(() -> autosave.setSelected(settings().autosave));
     file.getItems().addAll(autosave, item("note.close"), item("note.rename"), item("note.delete"), item("folder.delete"), recentMenu,
-        new SeparatorMenuItem(), item("note.import"), item("note.export"), item("vault.exportMarkdown"), item("note.restoreBackup"),
+        new SeparatorMenuItem(), item("note.import"), item("note.export"), item("vault.exportMarkdown"), item("vault.backupZip"), item("note.restoreBackup"),
         new SeparatorMenuItem(), item("app.exit"));
     file.setOnShowing(e -> rebuildRecentMenu());
 
@@ -419,7 +423,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
     Menu vault = new Menu("_Vault");
     vault.getItems().addAll(item("vault.open"), item("vault.create"), item("vault.close"), item("vault.refresh"),
-        new SeparatorMenuItem(), item("vault.brokenLinks"), item("links.cancelIndexing"));
+        new SeparatorMenuItem(), item("vault.brokenLinks"), item("vault.unusedAttachments"), item("links.cancelIndexing"));
 
     Menu view = new Menu("V_iew");
     Menu sort = new Menu("Sort notes");
@@ -1083,6 +1087,101 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       nev.editor().enableEditingDespiteActiveContent();
       flash("Backup made — editing enabled");
     }, "Could not back up the note, so editing stays disabled.", null);
+  }
+
+  // ================================================================== vault backup & attachments
+  private void backupVaultZip() {
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (v == null) return;
+    javafx.stage.FileChooser fc = new javafx.stage.FileChooser();
+    fc.setTitle("Back up vault \"" + v.name() + "\" as ZIP");
+    fc.getExtensionFilters().add(new javafx.stage.FileChooser.ExtensionFilter("ZIP archive", "*.zip"));
+    fc.setInitialFileName(skrib.notes.VaultTools.datedName(v.name(), "backup") + ".zip");
+    Path parent = v.root().getParent();
+    if (parent != null && Files.isDirectory(parent)) fc.setInitialDirectory(parent.toFile());
+    File chosen = fc.showSaveDialog(stage); // the system dialog asks before replacing an existing file
+    if (chosen == null) return;
+    Path zip = chosen.toPath().toString().toLowerCase(Locale.ROOT).endsWith(".zip") ? chosen.toPath() : Paths.get(chosen + ".zip");
+    if (Workspace.isInside(v.root(), Workspace.canonical(zip.getParent()).resolve(zip.getFileName()))) {
+      Dialogs.error(stage, "Back up vault", "Please choose a location outside the vault.");
+      return;
+    }
+    saveAll(); // include the latest edits; the backup copies files on disk
+    flash("Backing up " + v.name() + "…");
+    io().execute(() -> {
+      // queued after the saves above; the archive itself is written on its own thread
+      CompletableFuture.supplyAsync(() -> {
+        try {
+          return skrib.notes.VaultTools.zipVault(v.root(), zip, (done, total) -> Platform.runLater(() ->
+              flash("Backing up " + v.name() + "… " + done + "/" + total)), () -> closed);
+        } catch (IOException e) {
+          throw new java.io.UncheckedIOException(e);
+        }
+      }).whenComplete((r, err) -> Platform.runLater(() -> {
+        if (err != null) {
+          Throwable c = err.getCause() != null ? err.getCause() : err;
+          LOG.warning("vault backup failed: " + c.getClass().getSimpleName());
+          Dialogs.error(stage, "Back up vault", "The backup could not be written: " + c.getMessage() + "\n\nNo partial file was left behind.");
+          return;
+        }
+        Dialogs.info(stage, "Back up vault", "Backed up " + r.files() + " file(s) (" + (r.bytes() / 1024) + " KB) of \"" + v.name()
+            + "\" to\n" + r.zip() + "\n\nThe archive was verified after writing.");
+      }));
+    });
+  }
+
+  private void showUnusedAttachments() {
+    Workspace.Vault v = workspace.active().orElse(null);
+    if (v == null) return;
+    VaultState st = vaultStates.get(v.key());
+    List<Path> notes = st == null ? List.of() : List.copyOf(st.notes);
+    ioThen(() -> skrib.notes.VaultTools.unusedAttachments(v.root(), notes, p -> context.notes().read(p)), unused -> {
+      if (unused == null) {
+        Dialogs.info(stage, "Unused attachments", "Some notes could not be read, so Skrib cannot tell which attachments are unused.");
+        return;
+      }
+      if (unused.isEmpty()) {
+        Dialogs.info(stage, "Unused attachments", "Every file in " + v.name() + " › " + skrib.notes.Attachments.FOLDER + " is used by a note.");
+        return;
+      }
+      long bytes = 0;
+      StringBuilder sb = new StringBuilder();
+      for (int i = 0; i < unused.size(); i++) {
+        try {
+          bytes += Files.size(unused.get(i));
+        } catch (IOException ignored) {
+          // size is informational
+        }
+        if (i < 25) sb.append("\n • ").append(v.root().relativize(unused.get(i)).toString().replace('\\', '/'));
+      }
+      if (unused.size() > 25) sb.append("\n … and ").append(unused.size() - 25).append(" more");
+      boolean trash = trashSupported();
+      ButtonType remove = new ButtonType("Move to Recycle Bin…", ButtonBar.ButtonData.YES);
+      ButtonType show = new ButtonType("Show folder", ButtonBar.ButtonData.OTHER);
+      javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.INFORMATION,
+          unused.size() + " attachment(s) (" + (bytes / 1024) + " KB) are not referenced by any note in " + v.name() + ":\n" + sb
+              + "\n\nNotes in other vaults or outside Skrib may still use them.", trash ? new ButtonType[] {remove, show, ButtonType.CLOSE}
+              : new ButtonType[] {show, ButtonType.CLOSE});
+      a.initOwner(stage);
+      a.setTitle("Unused attachments");
+      a.setHeaderText(null);
+      Optional<ButtonType> c = a.showAndWait();
+      if (c.isEmpty()) return;
+      if (c.get() == show) reveal(v.root().resolve(skrib.notes.Attachments.FOLDER));
+      if (c.get() == remove && Dialogs.confirm(stage, "Move to Recycle Bin", "Move " + unused.size()
+          + " unused attachment(s) to the Recycle Bin? You can restore them from there.", "Move to Recycle Bin")) {
+        ioThen(() -> {
+          int n = 0;
+          for (Path p : unused) {
+            if (Files.isRegularFile(p)) {
+              delete(p, true);
+              n++;
+            }
+          }
+          return n;
+        }, n -> flash(n + " attachment(s) moved to the Recycle Bin"), "Some attachments could not be moved to the Recycle Bin.", null);
+      }
+    }, "Attachments could not be checked.", null);
   }
 
   // ================================================================== links, backlinks, graph
@@ -2243,16 +2342,21 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     VaultState st = vaultStates.get(v.key());
     List<Path> notes = st == null ? List.of() : st.notes;
     ioThen(() -> {
+      // always a new folder: an export never overwrites earlier exports or other files
+      Path dir = skrib.notes.VaultTools.freshFolder(target, skrib.notes.VaultTools.datedName(v.name(), "Markdown"));
       int n = 0;
       for (Path p : notes) {
         Path rel = v.root().relativize(Workspace.canonical(p));
-        Path dest = NoteFiles.uniqueSibling(target.resolve(rel.toString().replaceFirst("\\.[^.\\\\/]+$", "") + ".md"));
+        Path dest = NoteFiles.uniqueSibling(dir.resolve(rel.toString().replaceFirst("\\.[^.\\\\/]+$", "") + ".md"));
+        Files.createDirectories(dest.getParent());
         String src = context.notes().read(p);
         AtomicFiles.writeString(dest, isPlainText(p) ? src : NoteExporter.toMarkdown(src));
         n++;
       }
-      return n;
-    }, n -> Dialogs.info(stage, "Export", n + " note(s) exported as Markdown to " + target), "Export failed.", null);
+      int att = skrib.notes.VaultTools.copyAttachments(v.root(), dir);
+      return new Object[] {n, att, dir};
+    }, r -> Dialogs.info(stage, "Export", r[0] + " note(s) exported as Markdown" + ((int) r[1] > 0 ? " with " + r[1] + " attachment(s)" : "")
+        + " to\n" + r[2] + "\n\n[[Links]] are kept as written; images point to the copied attachments folder."), "Export failed.", null);
   }
 
   private void restoreBackup() {

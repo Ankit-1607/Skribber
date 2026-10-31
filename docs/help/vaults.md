@@ -42,3 +42,19 @@ If a note changes on disk while you have unsaved edits (for example another prog
 tool edited it), Skrib does **not** silently overwrite either version. It asks whether to keep
 your version (the disk version is backed up first) or load the disk version (your edits are backed
 up first). *Cancel* leaves the note unsaved until you decide.
+
+## Backing up and exporting
+
+- *File › Back up vault as ZIP…* copies the whole active vault, including notes, folders and
+  attachments, into one ZIP file outside the vault. Links and images keep working when the ZIP is
+  unpacked. The archive is checked after writing; if anything goes wrong, no partial file is left.
+- *File › Export vault as Markdown…* writes a Markdown copy of every note into a **new** folder,
+  named after the vault and the date, so earlier exports are never overwritten. `[[Links]]` are
+  kept as written, and images point to a copy of the `attachments` folder.
+
+## Unused attachments
+
+*Vault › Unused attachments…* lists image files in the vault's `attachments` folder that no note
+refers to. You can open the folder, or move the listed files to the Recycle Bin after
+confirming. Nothing is deleted permanently.
+
