@@ -64,8 +64,24 @@ class HelpUiTest {
     // a real click first, so OS keyboard focus is in the Skrib window before the F1 key press
     waitFor(10, () -> h.scene().lookup("#vaultList") != null);
     h.robot().clickOn((javafx.scene.Node) h.lookup("#vaultList"));
-    h.robot().press(KeyCode.F1).release(KeyCode.F1);
-    waitFor(10, () -> help() != null && help().stage().isShowing());
+    // real key input: the OS may still be moving focus to the window, so a lost key press is retried
+    boolean shown = false;
+    for (int attempt = 0; attempt < 3 && !shown; attempt++) {
+      try {
+        waitFor(3, () -> h.stage.isFocused());
+      } catch (java.util.concurrent.TimeoutException e) {
+        h.focus();
+        h.robot().clickOn((javafx.scene.Node) h.lookup("#vaultList"));
+      }
+      h.robot().press(KeyCode.F1).release(KeyCode.F1);
+      try {
+        waitFor(4, () -> help() != null && help().stage().isShowing());
+        shown = true;
+      } catch (java.util.concurrent.TimeoutException e) {
+        // retry
+      }
+    }
+    assertTrue(shown, "F1 opens Help");
     Stage stage = onFx(() -> help().stage());
     assertFalse(onFx(() -> stage.getModality() != javafx.stage.Modality.NONE), "help is not modal");
     waitFor(10, () -> pageHtml().contains("Getting started"));
