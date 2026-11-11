@@ -1,31 +1,44 @@
 # Skrib
 
-Skrib is a desktop note-taking app (JavaFX) with optional **hands-free control**. You can swipe to
-switch notes and use a two-finger gesture to scroll, all through your webcam. Gesture recognition
-runs entirely on your machine in a separate Python worker process. Camera frames and hand landmarks
-never leave the device, and nothing is sent to a cloud service.
+Skrib is a local-first desktop app for linked notes (JavaFX), with optional **hands-free
+control** through your webcam. Notes are ordinary `.html` / `.txt` files in folders you choose.
+Gesture recognition runs entirely on your machine in a separate Python worker process. Camera
+frames and hand landmarks never leave the device, and Skrib makes no network connections.
 
-Every gesture action also has a keyboard shortcut (press **F1** in the app), so Skrib works fully
-without a camera.
+Every gesture action also has a keyboard shortcut or menu entry (press **F1** for Help), so Skrib
+works fully without a camera.
 
 ## Features
 
-- Notes stored as plain `.html` / `.txt` files in a folder you choose (your "vault"), with folders.
-- Crash-safe saving: atomic writes, optional autosave, versioned backups outside the vault
-  (*File › Restore current note from backup…*).
-- Search across all notes (`Ctrl+F`), recent and pinned notes, sorting, import / export (Markdown, text, HTML).
-- Zoom, reduced motion, and configurable keyboard shortcuts.
-- Hand gestures (*Hands Free* menu):
-  - **Swipe left / right** with an open palm moves to the next / previous note. Each swipe
-    triggers once, and the return stroke is ignored.
-  - **Two raised fingers held up or down** scrolls continuously. Scrolling stops as soon as the
-    fingers relax or the hand leaves the frame.
-  - Profiles: **Work** (swipes and scroll), **Study** (scroll only, less sensitive),
-    **Presentation** (swipes only, longer cooldown).
-  - Guided onboarding and calibration (privacy notice, camera check, hand preference, sensitivity),
-    a pause key (`F8`), and a diagnostics window (`Ctrl+Shift+D`).
-  - The worker is supervised: start, handshake, heartbeat, automatic restart with backoff, and a
-    clean stop. It is never left running after Skrib exits.
+- **Several vaults at once.** Each vault is a folder; the sidebar shows them with colour and
+  status (missing drives stay listed). Opening the same folder twice, or a folder nested in an
+  open vault, is refused. Tabs show which vault a note belongs to, and the session (vaults, tabs,
+  theme) is restored at start.
+- **Editor** (local, no CDN): headings, lists, checklists, quotes, code, tables, links, images
+  (copied into `<vault>/attachments`), find & replace, full Unicode and emoji. Unedited notes are
+  saved byte-for-byte; plain-text notes stay plain text; notes with scripts open read-only.
+- **Linked notes**: `[[Note]]`, `[[Folder/Note#Heading|text]]`, cross-vault `[[Vault:Note]]`, with
+  autocomplete. Backlinks panel, `#tags`, broken-links view, rename with link update (asks first,
+  backs up every changed note), and an interactive graph (global or local, filters, keyboard and
+  list alternatives).
+- **Your notes are safe**: atomic writes, versioned backups outside the vault, external-change
+  conflict detection (never overwrites edits made by other programs), crash-recovery drafts,
+  collision-safe naming (`New Skrib (2)`), deletion only to the Recycle Bin after confirmation,
+  verified ZIP backup of a whole vault, Markdown export with attachments.
+- **Modern UI**: light, dark or follow-Windows theme (live), command palette (`Ctrl+Shift+P`),
+  quick switcher (`Ctrl+P`), search in one or all vaults (`Ctrl+F`), configurable shortcuts, zoom,
+  reduced motion, searchable offline Help (`F1`).
+- **Hand gestures** (*Hands Free* menu), acting only inside Skrib and only on the context shown in
+  the status bar (editor, notes list, search, vaults, backlinks, graph):
+  - **Swipe left / right** (open or relaxed hand): next / previous item. Each swipe triggers once;
+    the return stroke is ignored.
+  - **Two raised fingers held up or down**: continuous scroll that stops the moment you relax.
+  - **Pinch tap**: open the highlighted item (never in the editor). **Pinch and drag**: pan the
+    graph. **Palm, then fist**: pause/resume (opt-in).
+  - Never deletes, never discards unsaved changes, never acts behind a dialog or when Skrib is not
+    the focused window. Pause key `F8`, guided setup, diagnostics with latency breakdown.
+  - The worker is supervised (handshake, heartbeat, restart with backoff, clean stop) and never
+    left running after Skrib exits.
 
 ## Quick start (development)
 
@@ -62,7 +75,8 @@ To keep test runs away from your real settings, point Skrib at a scratch folder 
 ## Tests
 
 ```powershell
-.\mvnw.cmd -B verify                               # Java: 66 tests (incl. a real Python-worker end-to-end test)
+.\mvnw.cmd -B verify                               # Java: 152 tests (incl. a real Python-worker end-to-end test)
+.\mvnw.cmd -B test -Pui-tests                      # + 31 desktop UI acceptance tests (TestFX, temp vaults)
 cd gesture-worker; .venv\Scripts\python -m pytest -q  # Python: worker + ML tooling tests
 ```
 
@@ -85,13 +99,18 @@ Java or Python installed.
 | Document | Contents |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, threads, worker lifecycle, persistence, risks |
+| [docs/help/](docs/help/) | User help: the same files are shown in the app (`F1`) |
+| [docs/EDITOR.md](docs/EDITOR.md) | Editor choice, formats, links, security, limitations |
+| [docs/LINKS.md](docs/LINKS.md) | Link syntax, resolution, identity, renames, tags, graph |
+| [docs/GESTURES.md](docs/GESTURES.md) | Gesture vocabulary, parameters, evaluation, safety |
+| [docs/REAL_CAMERA_CHECKS.md](docs/REAL_CAMERA_CHECKS.md) | Manual checks that need a real camera |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | App ↔ worker IPC contract (`skrib-ipc` v1) |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Settings, worker config, system properties / env vars, file locations |
 | [docs/MODEL.md](docs/MODEL.md) | Recognizers, dataset recording, training, evaluation |
 | [docs/BASELINE.md](docs/BASELINE.md) | Pre-upgrade audit and measured baseline vs. now |
 | [docs/TESTING.md](docs/TESTING.md) | How to test, test inventory, results |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Camera, worker, packaging and data problems |
-| [RELEASE_NOTES.md](RELEASE_NOTES.md) | What changed in 2.0.0, known limitations |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | What changed in 2.1.0 and 2.0.0, known limitations |
 
 ## Privacy
 

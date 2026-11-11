@@ -3,26 +3,35 @@
 ## 1. Overview
 
 ```
-┌──────────────────────────── Skrib (JavaFX, JDK 21) ────────────────────────────┐
-│ application/  NoteApplication · Scene1Controller · scene1.fxml                 │
-│      │  implements ActionHandler                                               │
-│ skrib.ui        SettingsDialog · CalibrationDialog · DiagnosticsWindow · ...   │
-│ skrib.notes     NoteStore · NoteFiles · BackupManager · NoteIndex · Exporter   │
-│ skrib.settings  Settings · SettingsStore (schema migration) · Profiles · Keys  │
-│ skrib.app       AppContext · AppPaths · AtomicFiles · Log                      │
-│ skrib.gesture   GestureService → GestureDispatcher → ActionHandler (UI thread) │
-│                                └→ ScrollController (smoothed continuous scroll)│
-│ skrib.worker    WorkerManager (lifecycle) · WorkerLaunch · WorkerConfigFactory │
-│ skrib.ipc       Protocol (parse/validate skrib-ipc v1)                         │
-└──────────────┬──────────────────────────────────────────────▲─────────────────┘
-      stdin: commands (JSON lines)                 stdout: events (JSON lines)
-               │                                   stderr: diagnostics → app log
-┌──────────────▼──────────────────────────────────────────────┴─────────────────┐
-│ gesture-worker/skrib_worker (Python 3.12, separate process)                     │
-│ camera (thread, latest-frame queue) → tracker (MediaPipe HandLandmarker, VIDEO) │
-│   → recognizer (kinematic | temporal | legacy_static) → policy (state machine)  │
-│   → protocol writer                                                             │
-└─────────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────── Skrib (JavaFX 21, JDK 21) ─────────────────────────────┐
+│ application/   NoteApplication · MainWindow (menus, toolbar, tabs, session, saving)  │
+│ skrib.actions  AppAction · ActionRegistry ← menus, toolbar, shortcuts, palette,      │
+│                                             gestures (gesture source: safe actions)  │
+│ skrib.ui.main  VaultSidebar · NoteTab · NoteEditorView · CommandPalette · Themes     │
+│                BacklinksPanel · GraphPane · ProblemsWindow · HelpWindow              │
+│                LinkService (index sync) · GestureController (context routing)        │
+│ skrib.editor   NoteEditor (local WebView page, sanitising, find/replace, [[links]])  │
+│ skrib.links    LinkParser · LinkIndex · NoteScanner · RenameRefactor   (no JavaFX)   │
+│ skrib.graph    GraphModel · ForceLayout (Barnes–Hut)                   (no JavaFX)   │
+│ skrib.workspace Workspace (canonical vault identity, overlap refusal, status)        │
+│ skrib.notes    NoteStore · NoteFiles · BackupManager · DraftStore · Attachments ·    │
+│                VaultTools (ZIP backup, export, unused attachments) · NoteIndex       │
+│ skrib.help     HelpContent (docs/help packaged as resources, search, safe renderer)  │
+│ skrib.settings Settings (schema 2) · SettingsStore (migration) · Profiles · Keys     │
+│ skrib.app      AppContext · AppPaths · AtomicFiles · Log                             │
+│ skrib.gesture  GestureService → GestureDispatcher → ScrollController / PanController │
+│                                               └→ ActionHandler (UI thread)          │
+│ skrib.worker   WorkerManager (lifecycle) · WorkerLaunch · WorkerConfigFactory        │
+│ skrib.ipc      Protocol (parse/validate skrib-ipc v1)                                │
+└──────────────┬────────────────────────────────────────────────▲────────────────────┘
+      stdin: commands (JSON lines)                   stdout: events (JSON lines)
+               │                                     stderr: diagnostics → app log
+┌──────────────▼────────────────────────────────────────────────┴────────────────────┐
+│ gesture-worker/skrib_worker (Python 3.12, separate process)                          │
+│ camera (thread, latest-frame queue) → tracker (MediaPipe HandLandmarker, VIDEO)      │
+│   → recognizer (kinematic | temporal | legacy_static) → policy (state machine)       │
+│   → protocol writer                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 The gesture engine lives in a separate process for three reasons. If it crashes, hangs, or has a
@@ -34,24 +43,32 @@ gestures off, no Python process exists.
 
 | Package | Responsibility |
 |---|---|
-| `application` | Entry point (`Launcher` → `NoteApplication`), main window controller. It keeps the original FXML handlers and implements `ActionHandler`, so gestures and keyboard shortcuts run the same code paths. |
-| `skrib.app` | `AppPaths` (per-user home), `AppContext` (settings, single `skrib-io` thread for disk writes, orderly shutdown), `AtomicFiles` (temp + fsync + atomic move), `Log` (JUL, session id, rotating files, retention). |
-| `skrib.settings` | `Settings` POJO with safe defaults. `SettingsStore` handles load, validate, migrate and save atomically, and does a one-time import from the legacy `java.util.prefs` node. `GestureProfile` and `Shortcuts` hold the profiles and key bindings. |
-| `skrib.notes` | Vault file operations, versioned backups outside the vault, search index, export. |
+| `application` | Entry point (`Launcher` → `NoteApplication`). `MainWindow` builds the window, registers every action once in the `ActionRegistry`, owns tabs, the session, saving (with external-change conflict detection), drafts and the link/graph views, and implements the gesture `Targets` (context, scroll, pan, navigation). |
+| `skrib.actions` | `AppAction` (id, label, shortcut, enabled-when, `destructive` / `gestureSafe` — mutually exclusive) and `ActionRegistry` (`run(id, source)`, palette search). Menus, toolbar, shortcuts, the command palette and gestures all go through it, so every gesture action has a keyboard/menu equivalent and gestures can never run destructive actions. |
+| `skrib.workspace` | Multi-vault model: canonical paths (`toRealPath`, case-insensitive keys on Windows), refusal of nested/overlapping vaults, status (available, read-only, missing, inaccessible), relocate. |
+| `skrib.editor` | `NoteEditor`: a local HTML/JS page in a WebView (no CDN, no Java bridge exposed to the page; messages via `window.status`). Sanitises active content (opens such notes read-only), keeps unedited notes byte-exact, `[[link]]` decoration and autocomplete, find/replace, attachments via the host. See [EDITOR.md](EDITOR.md). |
+| `skrib.links`, `skrib.graph` | Pure Java link engine: parser (links, tags, code exclusion), thread-safe incremental `LinkIndex` with resolution rules, `RenameRefactor` (plan/apply with backups, never overwrites outside edits), graph model with filters and a bounded, cancellable layout. See [LINKS.md](LINKS.md). |
+| `skrib.ui.main` | Window components. `LinkService` keeps the index in sync off the FX thread. `GestureController` maps gesture intents to actions **per active context** (editor, notes list, search, vaults, backlinks, graph), stops continuous motion on context/focus change, blocks while a modal dialog is open or the window is unfocused, and measures app-side latency. |
+| `skrib.app` | `AppPaths` (per-user home), `AppContext` (settings, single `skrib-io` thread for disk writes, orderly shutdown), `AtomicFiles` (temp + fsync + atomic move; `createNew` never replaces), `Log` (JUL, session id, rotating files, retention). |
+| `skrib.settings` | `Settings` (schema 2) with safe defaults. `SettingsStore` handles load, validate, migrate (v1 → v2) and save atomically. `GestureProfile` and `Shortcuts`; upgrades add new bindings without resetting user choices. |
+| `skrib.notes` | Vault file operations, collision-safe naming (`New Skrib (N)`), versioned backups outside the vault, recovery drafts, attachments (whitelist, size cap, traversal guard), ZIP backup/export, search index. |
+| `skrib.help` | In-app Help: `docs/help/*.md` + `docs/TROUBLESHOOTING.md` packaged unchanged; escaped Markdown subset renderer; section search. |
 | `skrib.ipc` | Strict parsing and validation of worker messages (protocol name, version, `seq` ordering, types). |
 | `skrib.worker` | `WorkerManager`: process lifecycle state machine. `WorkerLaunch` resolves the worker (explicit → packaged → dev venv). `WorkerConfigFactory` maps settings to the worker config JSON. |
-| `skrib.gesture` | `GestureService` glues settings, the manager and the dispatcher together. `GestureDispatcher` maps gestures to actions per profile and adds de-duplication, a minimum interval, pause, and modal-dialog blocking. `ScrollController` turns continuous scroll values into smoothed pixel velocity and stops on timeout. |
+| `skrib.gesture` | `GestureService` glues settings, the manager and the dispatcher together and parses events (incl. optional `dx/dy`, `t_frame`, `lat`). `GestureDispatcher` maps gestures to intents per profile with de-duplication, a minimum interval, pause (only `pause_toggle` passes), and blocking. `ScrollController` / `PanController` turn continuous signals into per-frame motion with watchdogs; a value-0 scroll update stops immediately. `LatencyStats` keeps rolling timings. |
 | `skrib.ui` | Dialogs (settings, calibration/onboarding, diagnostics, backups). |
 
 ## 3. Threads (Java)
 
 | Thread | Work |
 |---|---|
-| JavaFX Application Thread | All UI and all action execution (`ActionHandler.perform`). |
-| `skrib-io` (single, non-daemon) | Note saves, backups, settings writes. Writes are serialised, so a later save never overtakes an earlier one. `AppContext.shutdown()` waits for pending writes before exit. |
+| JavaFX Application Thread | All UI and all action execution (`ActionHandler.perform`). Per-frame continuous scroll/pan (`AnimationTimer`). |
+| `skrib-io` (single, non-daemon) | Note saves, backups, drafts, settings writes, vault listing. Writes are serialised, so a later save never overtakes an earlier one. `AppContext.shutdown()` waits for pending writes before exit. |
+| `skrib-links` (single, daemon) | Link index sync (stamp diff per vault, first index with progress/cancel), rename planning/applying. Never blocks saving. |
+| `skrib-graph` (single, daemon) | Graph model build and layout (quick pass, then warm-started refinement); generation-guarded and cancellable. |
 | `skrib-worker-out` / `skrib-worker-err` readers | Read the worker's pipes line by line. Events are parsed off the UI thread, and only resulting actions are posted to it. |
 | `skrib-worker-monitor` (scheduled) | Handshake timeout, heartbeat pings, liveness checks, restart backoff, termination. |
-| Vault scan / search | Background tasks (`CompletableFuture`). Stale searches are cancelled by a generation counter, and results are published to the UI thread. |
+| Search, ZIP backup | Background tasks (`CompletableFuture`). Stale searches are cancelled by a generation counter, and results are published to the UI thread. |
 
 The UI thread never blocks on the worker or the disk.
 
@@ -109,7 +126,7 @@ STOPPED ─start→ STARTING ─hello (protocol ok)→ RUNNING ─stop→ STOPPI
 
 ## 6. Persistence and migration
 
-- **Locations**: `%APPDATA%\Skrib\` (`settings.json`, `logs\`, `backups\`, `worker\`).
+- **Locations**: `%APPDATA%\Skrib\` (`settings.json`, `logs\`, `backups\`, `drafts\`, `worker\`).
   This can be overridden with `-Dskrib.home` / `SKRIB_HOME`. Notes stay in the user's vault folder.
 - **Settings**: versioned (`schemaVersion`). Unknown or invalid values fall back to defaults with
   a log warning. A corrupt file is renamed to `settings.json.corrupt-<timestamp>` and never silently
@@ -118,6 +135,12 @@ STOPPED ─start→ STARTING ─hello (protocol ok)→ RUNNING ─stop→ STOPPI
   overwriting, the previous version is copied to `backups\` (rate-limited per note, keeping the
   newest *N*). Restoring a backup first backs up the current version. Note file formats are
   unchanged (`.html`, `.txt`), so 1.x vaults open as they are and no data migration is needed.
+- **Settings schema 2** adds the workspace (vaults, open vaults, active vault, tabs), theme and
+  search scope. Migration from schema 1 keeps `vaultPath` (still written for compatibility).
+- **Recovery drafts**: unsaved editor content is copied atomically to `drafts\` about 2 s after
+  typing stops and removed on save or explicit discard. Drafts found at startup are offered for
+  restore as unsaved edits; note files are not touched until the user saves.
+- **Per-vault data**: only `attachments\` (on first image insert). The link index is in memory.
 - **Deletion**: notes and folders are deleted only after confirmation, and go to the Recycle Bin where the OS supports it. Deleting the open vault root is refused.
 
 ## 7. Packaging

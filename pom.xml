@@ -6,7 +6,7 @@
 
   <groupId>app.skrib</groupId>
   <artifactId>skrib</artifactId>
-  <version>2.0.0</version>
+  <version>2.1.0</version>
   <name>Skrib</name>
   <description>Gesture-enabled desktop note-taking application</description>
 

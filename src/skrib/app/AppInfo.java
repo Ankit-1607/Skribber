@@ -9,7 +9,7 @@ public final class AppInfo {
 
   public static String version() {
     String v = AppInfo.class.getPackage() != null ? AppInfo.class.getPackage().getImplementationVersion() : null;
-    return v != null ? v : "2.0.0-dev";
+    return v != null ? v : "2.1.0-dev";
   }
 
   /** True when running from sources (IDE / mvn javafx:run) rather than an installed package. */

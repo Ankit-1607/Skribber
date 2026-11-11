@@ -9,7 +9,9 @@
 | Logs | `<home>\logs\skrib-N.log` (rotating, 5 × 1 MB). Worker logs go to the same folder. Deleted after `logRetentionDays`. |
 | Note backups | `<home>\backups\` (outside the vault, so they never clutter or sync with your notes) |
 | Worker config (generated) | `<home>\worker\worker-config.json`, rewritten from settings at each worker start |
-| Notes | Your vault folder (`vaultPath`). Plain `.html` / `.txt` files. |
+| Recovery drafts | `<home>\drafts\` — unsaved editor content (one JSON file per note) until saved or discarded |
+| Notes | Your vault folders. Plain `.html` / `.txt` files; Skrib never rewrites notes to add metadata. |
+| Per-vault data | `<vault>\attachments\` (images, created on first insert). `<vault>\.skrib\` is reserved and currently not written; the link index lives in memory. |
 
 ## 2. `settings.json`
 
@@ -19,8 +21,15 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `schemaVersion` | 1 | Managed by Skrib (migrations) |
-| `vaultPath` | — | Notes folder. Imported once from the 1.x Preferences entry if present. |
+| `schemaVersion` | 2 | Managed by Skrib. A schema-1 file is migrated in place (previous file backed up); `vaultPath` becomes the first vault. |
+| `vaults` | [] | Known vaults: `{path, name, expanded[], selected}`. Missing folders stay listed (shown as missing), never dropped. |
+| `openVaults` | [] | Vault paths open in the sidebar (in order) |
+| `activeVault` | — | Vault that receives new notes, imports and "This vault" searches |
+| `vaultPath` | — | Kept in sync with `activeVault` for 1.x/2.0 compatibility |
+| `openTabs`, `activeTab` | [], 0 | Session: `{vault, note}` (note relative to its vault) per tab; restored at start |
+| `theme` | `system` | `light`, `dark`, `system` (follows the Windows app theme, live) |
+| `searchScope` | `vault` | `vault` or `all` (all open vaults) |
+| `sidebarDivider` | 0.24 | Sidebar width (fraction of the window) |
 | `autosave` | false | Save automatically after typing stops |
 | `autosaveDelayMs` | 1500 | Idle delay before autosave |
 | `backupsPerNote` | 20 | Backups kept per note (oldest are pruned) |
@@ -56,6 +65,12 @@ Each profile has a `sensitivity` and `bindings` from gesture to `{enabled, actio
 | Study | off | off | Scroll | Sensitivity 0.8 |
 | Presentation | Next note | Previous note | off | Swipe cooldown 1200 ms |
 
+All profiles also bind **pinch and drag** → pan (graph only), **pinch tap** → open the highlighted
+item (lists, backlinks, graph; never in the editor) and **palm, then fist** → pause/resume, which
+is **disabled** by default (opt-in). Profiles saved by older versions get these bindings added
+with the same defaults; existing choices are kept. "Next/previous note" acts on the *active
+context*: in a focused list it moves the highlight, in the editor it switches notes.
+
 Actions: `NEXT_NOTE`, `PREV_NOTE`, `ZOOM_IN`, `ZOOM_OUT`, `SCROLL_UP_STEP`, `SCROLL_DOWN_STEP`,
 `TOGGLE_NOTES_LIST`, `SAVE_NOTE`, `SCROLL`, `SCROLL_INVERTED`, `NONE`.
 
@@ -68,7 +83,14 @@ Actions: `NEXT_NOTE`, `PREV_NOTE`, `ZOOM_IN`, `ZOOM_OUT`, `SCROLL_UP_STEP`, `SCR
 | Close note | Ctrl+W | Gestures on/off | Ctrl+Shift+G |
 | Search | Ctrl+F | Pause gestures | F8 |
 | Next / previous note | Ctrl+PgDn / Ctrl+PgUp | Settings | Ctrl+, |
-| Diagnostics | Ctrl+Shift+D | Shortcut help | F1 |
+| Diagnostics | Ctrl+Shift+D | Help | F1 |
+| Command palette | Ctrl+Shift+P | Quick switcher (open note by name) | Ctrl+P |
+| Find & replace in note | Ctrl+H | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
+| Open vault | Ctrl+Shift+O | Graph view | Ctrl+G |
+| Backlinks panel | Ctrl+Shift+B | | |
+
+Shortcuts added by an upgrade are assigned only if the key combination is free; a combination you
+already use for something else is left alone and the new action stays unassigned.
 
 Duplicate combinations are rejected in Settings.
 
@@ -85,12 +107,19 @@ Packaged `Skrib.exe` launchers do not pass `-D` options. Use the environment var
 | — | `SKRIB_PYTHON` | Development: Python interpreter for `python -m skrib_worker` |
 | `skrib.workerDir` | — | Development / tests: path to the `gesture-worker` folder |
 | `skrib.dev` | — | Development mode (set by `mvnw javafx:run`) |
+| `skrib.gestures.allowUnfocused` | — | Tests only: let gestures act while the Skrib window is not focused (normally they are blocked) |
+| `skrib.uiShots` | — | Tests: folder for UI screenshots (default `target/ui-shots`) |
 
 Worker resolution order: explicit exe → packaged (`<image>\skrib-worker\skrib-worker.exe`) →
 development (`gesture-worker` found by walking up from the working directory; interpreter from
 `pythonPath`, then `SKRIB_PYTHON`, then `gesture-worker\.venv`, then `py -3.12` / `python`).
 
 ## 4. Worker configuration
+
+Recognizer and policy keys for relaxed swipes, pinch-and-drag, pinch tap and palm-then-fist
+(`kinematic.relaxed_swipe`, `kinematic.pinch_*`, `kinematic.pan_*`, `kinematic.select_*`,
+`kinematic.pause_*`, `policy.pan_min_delta`, `policy.release_grace_ms`, per-rule `min_ms`) are
+described with their defaults and ranges in [GESTURES.md](GESTURES.md).
 
 The app generates the worker config from settings. Run the worker standalone with
 `python -m skrib_worker --config FILE`. Print the full defaults with

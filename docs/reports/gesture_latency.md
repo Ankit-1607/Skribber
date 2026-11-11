@@ -55,7 +55,7 @@ the 15 fps condition.
 | recognition decision after the stroke ends | 65 ms | 97 ms | synthetic, 15 fps condition |
 | recognizer + policy compute | <1 ms | <1 ms | measured |
 | IPC (stdout line → Java reader) | ~1 ms | ~2 ms | modelled |
-| Java dispatch + render | ? | ? | **to be measured by the app** |
+| Java dispatch → next frame | 8 ms | 15 ms | **measured** (section 5), production FX path, injected events |
 | **worker-side total (end of stroke → event written)** | **~190 ms** | **~260 ms** | sum; p95 values added, so this is pessimistic |
 
 Main levers, in order: (1) detection cost. A smaller input resolution or a faster model would also
@@ -77,3 +77,30 @@ same behaviour from 15 to 60 fps) and the immediate value-0 stop.
 | synthetic_mixed false activations / min | 0.249 | 0.0 |
 | synthetic_idle false activations / min | 0.0 | 0.0 |
 | scroll stop on hand loss | `end` after `tracking_loss_ms` | value-0 update on the first missing frame, `end` after `tracking_loss_ms` |
+
+## 5. App side (measured, 2026-12-24)
+
+Measured by `GestureUiTest` (measurement pass) on this machine: Windows 11, 12 logical cores,
+JDK 21.0.7, JavaFX 21.0.13, during a normal TestFX run. Real protocol lines were injected where the
+worker's stdout reader delivers them, so parsing, the dispatcher, context routing, the registry
+action and FX rendering are the production code. The camera and worker are **not** part of these
+numbers; see sections 3–4 for them.
+
+| metric | n | p50 | p95 | max | meaning |
+|---|---|---|---|---|---|
+| `app.queue_ms` | 40 | 0.3 ms | 0.6 ms | 0.9 ms | line arrival → UI task starts |
+| `app.event_to_action_ms` | 40 | 2.0 ms | 2.8 ms | 3.3 ms | line arrival → action finished (swipe in the notes list) |
+| `app.event_to_frame_ms` | 41 | 8.2 ms | 14.9 ms | 15.5 ms | line arrival → next rendered frame (pulse) after the action |
+| `app.scroll_start_to_frame_ms` | 10 | 24.9 ms | 34.0 ms | 34.0 ms | scroll `start` arrival → first frame that moves the editor (includes the acceleration ramp's first whole pixel) |
+| `app.scroll_stop_to_frame_ms` | 10 | 6.5 ms | 13.7 ms | 13.7 ms | value-0 `update` arrival → first frame without movement |
+
+"Next frame" is the start of the next JavaFX pulse after the action ran; the pixels reach the
+screen with that pulse's render plus display refresh (up to one more frame at 60 Hz). The same
+metrics are collected live in the app and shown in *Hands Free › Diagnostics* (event → action,
+event → next frame, scroll start/stop → frame, and the worker's frame → event delay from
+`t − t_frame`).
+
+**Combined estimate for a swipe** (camera at 30 fps): ~190 ms p50 worker side (modelled, section 3)
++ ~8 ms app side (measured) + ≤ 17 ms display ≈ **0.2 s** from the end of the hand movement to
+the visible change. Not yet verified with a real camera (REAL_CAMERA_CHECKS.md G-series).
+
