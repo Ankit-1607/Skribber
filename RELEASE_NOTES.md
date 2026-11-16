@@ -36,6 +36,8 @@
   files are not changed. The previous settings file is backed up first.
 - Your custom shortcuts are kept. New shortcuts are only assigned where the key combination is
   free.
+- *Settings › Gestures* now explains each profile and gesture, greys out gestures the selected
+  recognizer cannot detect, and can reset a built-in profile.
 - Existing gesture profiles gain the new gestures; *palm, then fist* stays off until you enable it.
 - **Changed menu path:** *File › Restore current note from backup…* (was "Restore current Skrib").
 
@@ -56,6 +58,8 @@
 - Links split by formatting inside the link text are not updated automatically by a rename; they
   are listed for you to fix.
 - Screen-reader use has not been tested.
+- The bundled gesture engine reports its own version as 2.0.0 in Diagnostics; its protocol is
+  unchanged and it is the build shipped with 2.1.0.
 
 ---
 

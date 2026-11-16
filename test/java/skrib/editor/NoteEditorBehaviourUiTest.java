@@ -57,8 +57,16 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     FxRobot robot = new FxRobot();
     robot.clickOn(p); // plain click while editing only places the caret
     assertTrue(host.internal.isEmpty());
-    robot.press(KeyCode.CONTROL).clickOn(p).release(KeyCode.CONTROL);
-    waitFor(5, () -> !host.internal.isEmpty());
+    // real OS input: under a busy full UI run the first Ctrl+click can be lost, so it is retried once
+    for (int attempt = 0; ; attempt++) {
+      robot.press(KeyCode.CONTROL).clickOn(p).release(KeyCode.CONTROL);
+      try {
+        waitFor(3, () -> !host.internal.isEmpty());
+        break;
+      } catch (java.util.concurrent.TimeoutException e) {
+        if (attempt == 1) throw e;
+      }
+    }
     assertEquals("Alpha|the alpha note", host.internal.get(0));
   }
 

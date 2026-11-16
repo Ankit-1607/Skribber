@@ -40,6 +40,16 @@ works fully without a camera.
   - The worker is supervised (handshake, heartbeat, restart with backoff, clean stop) and never
     left running after Skrib exits.
 
+## Screenshots
+
+Taken by the UI tests (`target/ui-shots`) from isolated test vaults:
+
+| | |
+|---|---|
+| ![Two vaults, light theme](docs/screenshots/workspace-two-vaults-light.png) | ![Two vaults, dark theme](docs/screenshots/workspace-two-vaults-dark.png) |
+| ![Graph view](docs/screenshots/graph-light.png) | ![Offline Help](docs/screenshots/help-dark.png) |
+| ![Gesture profiles in Settings](docs/screenshots/settings-gestures.png) | |
+
 ## Quick start (development)
 
 Requirements: Windows 10/11 x64, **JDK 21**, and **Python 3.12** (only needed for gestures in

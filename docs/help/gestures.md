@@ -25,6 +25,14 @@ gesture action has a keyboard equivalent (see [Keyboard shortcuts](help:shortcut
 - **Pinch and drag**: pinch, hold still briefly, then move your hand to move the graph view. It
   works only in the graph; elsewhere the status bar says it has no effect there.
 
+## Profiles
+
+*Settings › Gestures* has the profiles **Work** (everything on), **Study** (swipes off, so notes
+never switch by accident) and **Presentation** (no scrolling, longer pause between swipes). Each
+profile shows what it is for, and each gesture shows how to make it. Gestures that the chosen
+recognizer (*Camera & engine › Recognizer*) cannot detect are greyed out with the reason; their
+settings are kept. *Reset this profile* restores a built-in profile; *Duplicate…* makes your own.
+
 ## Pause and resume by hand (optional)
 
 *Palm, then fist*: hold an open palm still for about a second, then close it into a fist and hold.

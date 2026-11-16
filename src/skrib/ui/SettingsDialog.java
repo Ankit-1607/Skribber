@@ -22,6 +22,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
@@ -72,7 +73,7 @@ public final class SettingsDialog {
     errors.getStyleClass().add("validation-error");
     errors.setWrapText(true);
     VBox root = new VBox(8, tabs, errors);
-    root.setPrefSize(640, 520);
+    root.setPrefSize(720, 560);
     d.getDialogPane().setContent(root);
     d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     okButton = (Button) d.getDialogPane().lookupButton(ButtonType.OK);
@@ -146,8 +147,20 @@ public final class SettingsDialog {
       revalidate();
     });
     sensitivity.setTooltip(new Tooltip("Lower = stricter (fewer accidental triggers), higher = more lenient"));
+    Button resetOne = new Button("Reset this profile");
+    resetOne.setTooltip(new Tooltip("Restore the built-in settings of Work, Study or Presentation"));
+    resetOne.setOnAction(e -> GestureProfile.defaults().stream().filter(d -> d.name.equals(s.activeProfile)).findFirst().ifPresent(d -> {
+      int i = s.profiles.indexOf(s.activeProfile());
+      s.profiles.set(i, d);
+      rebuildGestureRows();
+    }));
+    profileDescription.setWrapText(true);
+    profileDescription.getStyleClass().add("muted");
+    profileBox.valueProperty().addListener((o, a, n) -> resetOne.setDisable(GestureProfile.defaults().stream().noneMatch(d -> d.name.equals(n))));
+    resetOne.setDisable(GestureProfile.defaults().stream().noneMatch(d -> d.name.equals(s.activeProfile)));
     VBox box = new VBox(10,
-        new HBox(8, new Label("Profile:"), profileBox, dup, rename, delete),
+        new HBox(8, new Label("Profile:"), profileBox, dup, rename, delete, resetOne),
+        profileDescription,
         new HBox(8, new Label("Sensitivity:"), sensitivity, new Label("(strict ← → lenient)")),
         new Label("Gesture → action (every action also has a keyboard shortcut):"),
         gestureRows, reset);
@@ -156,14 +169,32 @@ public final class SettingsDialog {
     return box;
   }
 
+  private final Label profileDescription = new Label();
+
+  /** Built-in profile descriptions; copies and renamed profiles are "custom". */
+  static String describe(String name) {
+    return switch (name) {
+      case "Work" -> "Work: swipes move between notes or list items, two fingers scroll, pinch tap opens, pinch and drag moves the graph.";
+      case "Study" -> "Study: for reading. Swipes are off so notes never switch by accident; scrolling and pinch stay on. Slightly stricter detection.";
+      case "Presentation" -> "Presentation: scrolling is off, and swipes wait longer (1.2 s) between moves so a note never skips twice.";
+      default -> "Custom profile. Choose which gestures are on and what they do; every action also has a keyboard shortcut.";
+    };
+  }
+
+  private static final java.util.Set<String> LEGACY = java.util.Set.of(Gestures.NEXT_NOTE, Gestures.PREV_NOTE, Gestures.ZOOM_IN, Gestures.ZOOM_OUT);
+  private static final java.util.Set<String> KINEMATIC_ONLY = java.util.Set.of(Gestures.PINCH_PAN, Gestures.SELECT, Gestures.PAUSE_TOGGLE);
+
   private void rebuildGestureRows() {
     GestureProfile p = s.activeProfile();
     sensitivity.setValue(p.sensitivity);
+    profileDescription.setText(describe(p.name));
     gestureRows.getChildren().clear();
     GridPane g = new GridPane();
     g.setHgap(10);
     g.setVgap(6);
-    g.addRow(0, new Label("Enabled"), new Label("Gesture"), new Label("Action"), new Label("Cooldown (ms)"));
+    Label[] head = {new Label("On"), new Label("Gesture"), new Label("Action"), new Label("Cooldown (ms)")};
+    for (Label l : head) l.setMinWidth(Region.USE_PREF_SIZE);
+    g.addRow(0, head);
     int row = 1;
     for (Map.Entry<String, Gestures.Info> e : Gestures.all().entrySet()) {
       Gestures.Info info = e.getValue();
@@ -171,8 +202,19 @@ public final class SettingsDialog {
       CheckBox en = new CheckBox();
       en.setSelected(b.enabled);
       en.selectedProperty().addListener((o, x, y) -> { b.enabled = y; revalidate(); });
-      Label name = new Label(info.label());
-      name.setTooltip(new Tooltip(info.howTo()));
+      Label title = new Label(info.label());
+      Label how = new Label(info.howTo());
+      how.getStyleClass().add("muted");
+      how.setWrapText(true);
+      how.setMaxWidth(330);
+      how.setMinHeight(Region.USE_PREF_SIZE);
+      VBox name = new VBox(1, title, how);
+      // gestures the selected recognizer never produces: shown (settings kept) but disabled, with the reason
+      String unavailable = LEGACY.contains(e.getKey()) && !"legacy_static".equals(s.recognizer)
+          ? "Only with Camera & engine › Recognizer: legacy_static"
+          : KINEMATIC_ONLY.contains(e.getKey()) && !"kinematic".equals(s.recognizer) ? "Only with Camera & engine › Recognizer: kinematic" : null;
+      if (unavailable != null) how.setText(unavailable);
+      if (Gestures.PAUSE_TOGGLE.equals(e.getKey())) how.setText(how.getText() + " — off by default; easy to do by accident while talking");
       ComboBox<GestureAction> action = new ComboBox<>(FXCollections.observableArrayList(
           java.util.Arrays.stream(GestureAction.values()).filter(a -> a == GestureAction.NONE || a.kind() == info.kind()).toList()));
       action.setValue(b.action);
@@ -182,6 +224,12 @@ public final class SettingsDialog {
       cooldown.setPrefWidth(100);
       cooldown.setTooltip(new Tooltip("0 = engine default"));
       cooldown.valueProperty().addListener((o, x, y) -> { b.cooldownMs = (y == null || y == 0) ? null : y; revalidate(); });
+      if (unavailable != null) {
+        en.setDisable(true);
+        action.setDisable(true);
+        cooldown.setDisable(true);
+        title.setDisable(true);
+      }
       g.addRow(row++, en, name, action, cooldown);
     }
     gestureRows.getChildren().add(g);
@@ -201,7 +249,7 @@ public final class SettingsDialog {
     rec.setValue(s.recognizer);
     TextField model = new TextField(s.recognizerModel);
     model.textProperty().addListener((o, a, b) -> { s.recognizerModel = b.trim(); revalidate(); });
-    rec.setOnAction(e -> { s.recognizer = rec.getValue(); revalidate(); });
+    rec.setOnAction(e -> { s.recognizer = rec.getValue(); rebuildGestureRows(); });
     Button browse = new Button("Browse…");
     browse.setOnAction(e -> {
       FileChooser fc = new FileChooser();

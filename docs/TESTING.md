@@ -41,7 +41,7 @@ CI (`.github/workflows/ci.yml`) runs the default Java build and the Python suite
 | Suite | Result |
 |---|---|
 | Java default (`mvnw -B verify`) | **152 tests, 0 failures, 0 errors, 0 skipped** |
-| Java with UI tests (`mvnw -B test -Pui-tests`) | **183 tests, 0 failures, 0 errors, 0 skipped** |
+| Java with UI tests (`mvnw -B test -Pui-tests`) | **184 tests, 0 failures, 0 errors, 0 skipped** |
 | Python (`pytest`) | **172 passed**, 0 failed |
 | Gesture evaluation (synthetic) | all 20 targets met ([reports/gesture_eval_synthetic.md](reports/gesture_eval_synthetic.md)) |
 
@@ -96,4 +96,10 @@ as a subprocess, and the ML tooling.
   worker-side parts are measured separately.
 - **Screen readers**: accessible texts are set on lists, tabs and the graph canvas, but no screen
   reader session was run.
-- **Packaged build** of this version: see the release notes for the packaging status.
+- **Packaged build**: `packaging\package.ps1` built `dist\Skrib-2.1.0-windows-x64.zip`
+  (230,400,739 bytes, SHA-256 file alongside). Smoke test of the extracted build with an isolated
+  `SKRIB_HOME` and simulated gestures: the frozen worker's `--self-test` reports ok; the window
+  appeared about 4.3 s after start; the bundled worker was running about 1 s later and its events
+  reached the app. After force-closing `Skrib.exe` no Skrib or worker process remained. Not
+  checked: a real camera, installation on a clean machine without a JDK. The bundled worker still
+  reports its own version as 2.0.0 (protocol v1 unchanged).
