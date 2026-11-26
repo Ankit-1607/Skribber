@@ -28,6 +28,9 @@ public sealed interface Resolution {
   /** Explicit cross-vault link to a vault that is not open. Not a broken link. */
   record VaultNotOpen(String vaultName) implements Resolution {}
 
+  /** A vault qualifier is shared by more than one open vault. */
+  record AmbiguousVault(String vaultName) implements Resolution {}
+
   default boolean isResolved() {
     return this instanceof Resolved;
   }

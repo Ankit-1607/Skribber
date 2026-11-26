@@ -117,6 +117,23 @@ class LinkIndexTest {
   }
 
   @Test
+  void lineLinkKeepsBacklinkAndEdgeButRequiresUnambiguousVault() {
+    NoteKey home = k(A, "Home.html");
+    NoteKey shared = k(B, "docs/Shared.html");
+    String raw = "[[|line=2|Beta:Shared|the line]]";
+    idx.put(shared, "");
+    idx.put(home, raw);
+    assertEquals(raw, idx.backlinks(shared).getFirst().ref().raw());
+    assertTrue(idx.snapshot().edges().contains(new LinkIndex.Edge(home, shared, 1)));
+    idx.openVault("duplicate", "bEtA", Path.of("another-beta"));
+    assertInstanceOf(Resolution.AmbiguousVault.class, res(home, raw));
+    assertTrue(idx.backlinks(shared).isEmpty());
+    assertTrue(idx.suggest("Beta:Sha", home, 10).isEmpty());
+    idx.closeVault("duplicate");
+    assertEquals(shared, idx.suggest("Beta:Sha", home, 10).getFirst().key());
+  }
+
+  @Test
   void cyclesSelfLinksAndIsolated() {
     idx.put(k(A, "One.html"), "[[Two]] [[#Top]] [[One]]");
     idx.put(k(A, "Two.html"), "[[One]]");

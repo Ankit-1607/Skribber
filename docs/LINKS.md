@@ -12,18 +12,24 @@ add metadata.
 | Syntax | Meaning |
 |---|---|
 | `[[Note]]` | Note titled "Note" in the same vault. The title is the file name without `.html`/`.htm`/`.txt`. |
-| `[[Note\|Display text]]` | Same target, shown as "Display text" |
+| `[[Note\|Display text]]` | Same target, with "Display text" emphasized in the editor |
 | `[[Folder/Note]]` | Path-qualified: vault-relative path without extension (also matches as a path suffix) |
-| `[[Note#Heading]]` | Link to a heading (the heading is kept; resolution uses the note only) |
+| `[[Note#Heading]]` | Link to a heading; graph and backlinks still resolve to the note |
 | `[[#Heading]]` | Heading in the current note |
 | `[[Vault Name:Note]]` | **Explicit cross-vault link** to a note in another open vault |
 | `[[Vault Name:Folder/Note#Heading\|Text]]` | All parts combined |
+| `[[\|line=12\|New Skrib\|Read line 12]]` | Logical line 12 of "New Skrib", with an optional label |
+| `[[\|line=12\|]]` | Line 12 in the current note |
 
 Parsing rules (`LinkParser`):
 
 - The first `|` starts the display text. Before it, the first `:` ends the vault name and the
   first `#` starts the heading. Every part is trimmed. `\` is treated as `/`. A trailing note
   extension is ignored (`[[Plan.html]]` = `[[Plan]]`).
+- Line links start with the reserved `|line=N|` prefix, followed by a target and optionally
+  `|Display text`. The target accepts the same folder and vault qualifiers. The initial pipe
+  made these links invalid in earlier releases, so no heading is repurposed:
+  `[[Note#line=12]]` still names the heading `line=12`.
 - `:` cannot appear in Skrib note or folder names (`NoteFiles.validateName`), so the vault prefix
   is unambiguous.
 - A link is on a single line, and its inner text is at most 300 characters.
@@ -36,14 +42,45 @@ Parsing rules (`LinkParser`):
 - In HTML, links are parsed from the visible text, so `[[<b>No</b>te]]` is a link to "Note".
   Entities are decoded (`[[Q&amp;A]]` → "Q&A").
 
+### Editing and following
+
+Use **Edit › Insert or edit link…** or **Ctrl+K** inside either editor. With the caret inside
+a link, the dialog edits its target and optional display text. For a line link enter, for example,
+`|line=12|Work:Projects/New Skrib` in Target. Both editors underline complete links as you type
+and emphasize the label, while leaving the literal syntax visible for caret placement, undo and
+plain-text interoperability. The TXT editor uses a native textarea, so it cannot hide the
+target or substitute styled inline text. The underlines and navigation highlights are a
+separate display layer, not saved markup.
+
+Double-click, Ctrl+click, or press Ctrl+Enter inside a link to follow it. Simply clicking in an
+editable note places the caret. In autocomplete, ↑/↓ scroll through suggestions, Enter inserts
+the link and opens its destination, Tab or a click inserts only, and Esc dismisses. An empty
+list does not take over ordinary editing keys. Navigation keeps unsaved source and target edits.
+
+### What a line number means
+
+- **TXT:** line 1 is the start of the note. Each physical line break begins a new logical line;
+  empty lines, including a final empty line after a newline, count. Soft wraps do not count.
+- **HTML:** line 1 is the first content line. Standard block elements (paragraphs, headings,
+  list items, table cells, and similar blocks) delimit logical lines, not HTML source lines.
+  A `<br>` or a preserved newline starts a new line; an empty paragraph (including a lone
+  placeholder `<br>`) counts once. Nested block containers add no line of their own unless
+  empty; structural lists, table sections and rows add no extra blank line. Inline formatting
+  and soft wraps do not count. Custom inline elements styled like blocks are not delimiters.
+- The target line is scrolled into view and highlighted without editing the note. Invalid or
+  out-of-range numbers get status feedback. Positional links can drift after adding, removing,
+  or rearranging lines. Prefer a heading link for a named section (HTML `h1`–`h6` text or
+  `id`; TXT Markdown-style `# Heading` through `###### Heading`).
+
 ## 2. Resolution
 
 Resolution is done by `LinkIndex`, which uses these rules in order:
 
 1. **Vault.** `[[Vault:…]]` matches the display names of open vaults, case-insensitively. If no
    open vault has that name, the result is *vault not open*. This is informational, not broken:
-   the link resolves again when that vault is opened. Without a prefix, the source note's vault
-   is used. Bare links never jump to another vault.
+   the link resolves again when that vault is opened. If multiple open vaults share the same
+   name the qualifier is ambiguous; give them distinct display names. Without a prefix, the source
+   note's vault is used. Bare links never jump to another vault.
 2. **Path-qualified targets** (`Folder/Note`) first match the exact path without extension, then
    any path that ends with `/Folder/Note`.
 3. **Bare titles** match note titles case-insensitively.
@@ -81,7 +118,7 @@ rejected.
 1. `plan(index, from, to)` lists every note with links that **currently resolve** to `from`,
    including links from other open vaults and the note's own self-links. Each entry has the
    before/after text and a count.
-2. New link text keeps the vault prefix, heading and display text. A bare `[[Old]]` becomes
+2. New link text keeps the vault prefix, heading or line number, and display text. A bare `[[Old]]` becomes
    `[[New]]` if the new title is unique in the vault, otherwise `[[Folder/New]]`.
    Path-qualified links get the new path.
 3. Only exact, contiguous occurrences of the link text are edited, and only outside code and
@@ -99,6 +136,7 @@ rejected.
 |---|---|---|
 | `UNRESOLVED` | yes | No note with that title or path in the target vault. The app can offer "create note" (with confirmation). |
 | `AMBIGUOUS` | yes | Several equally good targets; candidates listed |
+| `AMBIGUOUS_VAULT` | yes | More than one open vault shares the requested name |
 | `DUPLICATE_TITLE` | no | Resolved by tie-break; other notes share the title |
 | `VAULT_NOT_OPEN` | no | `[[Vault:…]]` names a vault that is not open |
 
@@ -116,6 +154,9 @@ lower case.
 
 ## 7. Graph
 
+- Opening a note from a tab, the sidebar, search, a backlink or a graph node returns to the
+  editor. Reopening the graph keeps its filters and zoom/pan; in local mode it is centered on
+  the now-current note's neighbourhood.
 - `GraphModel.build(snapshot, filter)`: notes are nodes, and resolved links are weighted edges
   (multiplicity = number of occurrences). Self-links are kept as edges but ignored for
   neighbours and layout. Optional placeholder nodes represent unresolved targets (`UNRESOLVED`)

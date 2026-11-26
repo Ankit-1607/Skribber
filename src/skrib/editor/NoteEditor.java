@@ -16,7 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,9 +31,10 @@ import javafx.embed.swing.SwingFXUtils;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.input.Clipboard;
@@ -279,6 +279,10 @@ public final class NoteEditor extends StackPane {
     js("Skrib.insertInternalLink(" + GSON.toJson(raw) + ")");
   }
 
+  public boolean reveal(String kind, String value) {
+    return ready.get() && Boolean.TRUE.equals(js("Skrib.reveal(" + GSON.toJson(kind) + "," + GSON.toJson(value) + ")"));
+  }
+
   public boolean isReadOnly() { return readOnly; }
 
   public ReadOnlyStringProperty bannerProperty() { return banner.getReadOnlyProperty(); }
@@ -352,7 +356,10 @@ public final class NoteEditor extends StackPane {
       }
       case "words" -> words.set(m.get("n").getAsInt());
       case "error" -> LOG.warning("editor script error: " + m.get("msg").getAsString() + " (line " + m.get("line").getAsInt() + ")");
-      case "link" -> host.openInternalLink(m.get("target").getAsString());
+      case "link" -> {
+        String target = m.get("target").getAsString();
+        Platform.runLater(() -> host.openInternalLink(target));
+      }
       case "ext" -> {
         String url = m.get("url").getAsString().strip();
         String lower = url.toLowerCase(Locale.ROOT);
@@ -360,13 +367,17 @@ public final class NoteEditor extends StackPane {
       }
       case "suggest" -> {
         int id = m.get("id").getAsInt();
-        List<String> items;
-        try {
-          items = host.suggestLinks(m.get("q").getAsString(), 12);
-        } catch (RuntimeException e) {
-          items = List.of();
-        }
-        js("Skrib.suggestions(" + id + "," + GSON.toJson(items == null ? List.of() : items) + ")");
+        String query = m.get("q").getAsString();
+        Platform.runLater(() -> {
+          if (!ready.get() || !Boolean.TRUE.equals(js("Skrib.wantsSuggestions(" + id + ")"))) return;
+          List<String> items;
+          try {
+            items = host.suggestLinks(query, 12);
+          } catch (RuntimeException e) {
+            items = List.of();
+          }
+          js("Skrib.suggestions(" + id + "," + GSON.toJson(items == null ? List.of() : items) + ")");
+        });
       }
       case "cmd" -> {
         if ("LINK".equals(m.get("c").getAsString())) Platform.runLater(this::promptLink);
@@ -389,9 +400,12 @@ public final class NoteEditor extends StackPane {
     if (e.getCode() == KeyCode.V && e.isShortcutDown() && !e.isAltDown() && kind == Kind.HTML && !readOnly && pasteImage()) {
       e.consume();
     }
-    if (e.getCode() == KeyCode.ESCAPE && findBar.isVisible()) {
-      hideFind();
-      e.consume();
+    if (e.getCode() == KeyCode.ESCAPE) {
+      if (ready.get() && Boolean.TRUE.equals(js("Skrib.dismissSuggestions()"))) e.consume();
+      else if (findBar.isVisible()) {
+        hideFind();
+        e.consume();
+      }
     }
   }
 
@@ -535,23 +549,64 @@ public final class NoteEditor extends StackPane {
 
   private void promptLink() {
     if (!ready.get() || readOnly) return;
-    TextInputDialog d = new TextInputDialog();
-    d.setTitle("Insert link");
-    d.setHeaderText(null);
-    d.setContentText("Web address (https://…) or note title:");
+    String previous = (String) js("Skrib.beginLinkEdit()");
+    skrib.links.LinkRef ref = skrib.links.LinkParser.parseLiteral("[[" + previous + "]]");
+    TextField target = new TextField();
+    target.setId("noteLinkTarget");
+    target.setPromptText(kind == Kind.HTML ? "Note title, Vault:Title, or web address" : "Note title or Vault:Title");
+    TextField display = new TextField();
+    display.setId("noteLinkDisplay");
+    display.setPromptText("Optional");
+    target.textProperty().addListener((o, a, b) -> display.setDisable(isExternalLink(b)));
+    if (ref != null) {
+      int from = ref.line() == null ? 0 : previous.indexOf('|', 6) + 1;
+      int bar = previous.indexOf('|', from);
+      target.setText(bar < 0 ? previous : previous.substring(0, bar));
+      display.setText(ref.display() == null ? "" : ref.display());
+    }
+    Dialog<ButtonType> d = new Dialog<>();
+    d.setTitle(ref == null ? "Insert link" : "Edit link");
+    d.setHeaderText(kind == Kind.HTML ? "Note link or web address" : "Note link");
+    Label targetLabel = new Label("Target");
+    targetLabel.setLabelFor(target);
+    Label displayLabel = new Label("Display text");
+    displayLabel.setLabelFor(display);
+    Label error = new Label();
+    VBox fields = new VBox(6, targetLabel, target, displayLabel, display, error);
+    fields.setPrefWidth(390);
+    d.getDialogPane().setContent(fields);
+    d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
     if (getScene() != null) d.initOwner(getScene().getWindow());
-    Optional<String> r = d.showAndWait();
-    r.map(String::strip).filter(s -> !s.isEmpty()).ifPresent(s -> {
-      String lower = s.toLowerCase(Locale.ROOT);
-      if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:")) {
-        js("Skrib.createLink(" + GSON.toJson(s) + ")");
-      } else {
-        String t = s.startsWith("[[") && s.endsWith("]]") ? s.substring(2, s.length() - 2) : s;
-        int bar = t.indexOf('|');
-        insertInternalLink(bar < 0 ? t : t.substring(0, bar), bar < 0 ? null : t.substring(bar + 1));
+    d.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+      if (!isExternalLink(target.getText()) && skrib.links.LinkParser.parseLiteral(linkLiteral(target.getText(), display.getText())) == null) {
+        error.setText("Enter a note title or a complete link target.");
+        e.consume();
       }
-      focusEditor();
     });
+    d.setOnShown(e -> target.requestFocus());
+    String value = "";
+    boolean external = false;
+    if (d.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+      external = isExternalLink(target.getText());
+      value = external ? target.getText().strip() : linkLiteral(target.getText(), display.getText());
+      if (!external && ref != null && value.equals(ref.raw())) value = "";
+    }
+    js("Skrib.finishLinkEdit(" + GSON.toJson(value) + "," + external + ")");
+    focusEditor();
+  }
+
+  private boolean isExternalLink(String value) {
+    String lower = value.strip().toLowerCase(Locale.ROOT);
+    return kind == Kind.HTML && (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:"));
+  }
+
+  private static String linkLiteral(String value, String label) {
+    String target = value.strip();
+    if (target.startsWith("[[") && target.endsWith("]]")) target = target.substring(2, target.length() - 2);
+    int from = target.startsWith("|line=") ? target.indexOf('|', 6) + 1 : 0;
+    int bar = target.indexOf('|', from);
+    if (bar >= 0 && !label.isBlank()) target = target.substring(0, bar);
+    return "[[" + target + (label.isBlank() ? "" : "|" + label.strip()) + "]]";
   }
 
   private void showError(String msg) {
@@ -575,7 +630,7 @@ public final class NoteEditor extends StackPane {
         {"☑", "Checklist", EditorCommand.CHECKLIST}, {"❝", "Quote", EditorCommand.QUOTE},
         {"{ }", "Code block", EditorCommand.CODE_BLOCK}, {"`", "Inline code", EditorCommand.INLINE_CODE},
         {"▦", "Insert table", EditorCommand.TABLE}, {"—", "Horizontal line", EditorCommand.HR}, null,
-        {"Link", "Insert link (Ctrl+K)", EditorCommand.LINK}, null,
+        {"Link", "Insert or edit link (Ctrl+K)", EditorCommand.LINK}, null,
         {"↶", "Undo (Ctrl+Z)", EditorCommand.UNDO}, {"↷", "Redo (Ctrl+Y)", EditorCommand.REDO},
         {"⌫", "Clear formatting", EditorCommand.CLEAR_FORMAT},
     };

@@ -122,7 +122,15 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private final BorderPane root = new BorderPane();
   private final VaultSidebar sidebar;
   private final TabPane tabs = new TabPane();
-  private final StackPane editorArea = new StackPane();
+  private final StackPane editorArea = new StackPane() {
+    @Override protected void layoutChildren() {
+      super.layoutChildren();
+      if (graph == null || !graphVisible) return;
+      Node header = tabs.isVisible() ? tabs.lookup(".tab-header-area") : null;
+      double top = header == null ? 0 : header.getBoundsInParent().getMaxY();
+      graph.node().resizeRelocate(0, top, getWidth(), Math.max(0, getHeight() - top));
+    }
+  };
   private final VBox emptyState = new VBox();
   private final SplitPane split = new SplitPane();
   private final skrib.ui.main.LinkService links = new skrib.ui.main.LinkService(Platform::runLater);
@@ -136,6 +144,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private final Map<NoteTab, long[]> draftState = new java.util.IdentityHashMap<>();
   static final long DRAFT_DELAY_MS = 2000;
   private boolean graphVisible;
+  private long noteNavigation;
   private final Label wordCount = new Label("");
   private final Label saveStatus = new Label("");
   private final Label feedback = new Label("");
@@ -204,7 +213,22 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     tabs.setId("noteTabs");
     tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
     tabs.setTabDragPolicy(TabPane.TabDragPolicy.REORDER);
-    tabs.getSelectionModel().selectedItemProperty().addListener((o, a, t) -> onTabSelected((NoteTab) t));
+    tabs.getSelectionModel().selectedItemProperty().addListener((o, a, t) -> {
+      if (a != null) {
+        noteNavigation++;
+        if (t != null && graphVisible) showGraph(false);
+      }
+      onTabSelected((NoteTab) t);
+    });
+    tabs.addEventFilter(javafx.scene.input.MouseEvent.MOUSE_CLICKED, e -> {
+      if (!graphVisible || e.getButton() != javafx.scene.input.MouseButton.PRIMARY) return;
+      for (Node n = e.getPickResult().getIntersectedNode(); n != null && n != tabs; n = n.getParent()) {
+        if (n.getStyleClass().contains("tab")) {
+          showGraph(false);
+          break;
+        }
+      }
+    });
     tabs.getTabs().addListener((javafx.collections.ListChangeListener<Tab>) c -> {
       updateEmptyState();
       if (!restoring) persistSession();
@@ -302,6 +326,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     // ---- edit
     reg(AppAction.of("edit.find", "Find & replace in note").category("Edit").shortcut(Shortcuts.FIND_IN_NOTE)
         .enabledWhen(() -> currentTab() != null).run(() -> currentTab().editor().showFind(true)));
+    reg(AppAction.of("edit.link", "Insert or edit link…").category("Edit")
+        .description("Insert a link, or edit the link at the caret (Ctrl+K in the editor)")
+        .enabledWhen(() -> currentTab() != null && !currentTab().editor().isReadOnly())
+        .run(() -> currentTab().editor().editInternalLink()));
     // ---- vault
     reg(AppAction.of("vault.open", "Open vault…").category("Vault").shortcut(Shortcuts.OPEN_VAULT).run(this::openVaultDialog));
     reg(AppAction.of("vault.create", "New vault (folder)…").category("Vault").run(this::createVault));
@@ -419,7 +447,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     file.setOnShowing(e -> rebuildRecentMenu());
 
     Menu edit = new Menu("_Edit");
-    edit.getItems().addAll(item("edit.find"), item("view.palette"));
+    edit.getItems().addAll(item("edit.find"), item("edit.link"), item("view.palette"));
 
     Menu vault = new Menu("_Vault");
     vault.getItems().addAll(item("vault.open"), item("vault.create"), item("vault.close"), item("vault.refresh"),
@@ -585,7 +613,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     boolean none = tabs.getTabs().isEmpty();
     emptyState.setVisible(none && !graphVisible);
     emptyState.setManaged(none && !graphVisible);
-    tabs.setVisible(!none && !graphVisible);
+    tabs.setVisible(!none);
     if (none) {
       wordCount.setText("");
       setSaveStatus("", "save-ok");
@@ -987,27 +1015,59 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   /** Open a note (in a new tab, or focus its existing tab). */
   public void openNote(Path note) {
+    openNote(note, null);
+  }
+
+  private void openNote(Path note, Consumer<NoteTab> reveal) {
     if (!NoteFiles.isNote(note)) {
       Dialogs.error(stage, "Unsupported file type", "Skrib opens .html, .htm and .txt files:\n" + note.getFileName());
       return;
     }
     Path file = Workspace.canonical(note);
-    Optional<NoteTab> existing = tabFor(file);
-    if (existing.isPresent()) {
-      tabs.getSelectionModel().select(existing.get());
-      return;
-    }
     Optional<Workspace.Vault> v = workspace.vaultFor(file);
     if (v.isEmpty()) {
       Dialogs.error(stage, "Not in an open vault", "This note is not inside an open vault:\n" + file);
       return;
     }
-    openTab(v.get(), file, true);
+    long request = ++noteNavigation;
+    boolean fromGraph = graphVisible;
+    if (fromGraph) showGraph(false);
+    Consumer<NoteTab> activate = tab -> {
+      if (tab == null || request != noteNavigation || !tabs.getTabs().contains(tab)) return;
+      tabs.getSelectionModel().select(tab);
+      if (fromGraph || reveal != null) whenEditorReady(tab, t -> {
+        if (fromGraph) t.editor().focusEditor();
+        if (reveal != null) reveal.accept(t);
+      });
+    };
+    Optional<NoteTab> existing = tabFor(file);
+    if (existing.isPresent()) activate.accept(existing.get());
+    else openTab(v.get(), file, false).thenAccept(activate);
+  }
+
+  private void whenEditorReady(NoteTab tab, Consumer<NoteTab> reveal) {
+    long request = noteNavigation;
+    Runnable apply = () -> Platform.runLater(() -> {
+      if (request == noteNavigation && currentTab() == tab && !graphVisible) reveal.accept(tab);
+    });
+    var ready = tab.editor().readyProperty();
+    if (ready.get()) apply.run();
+    else ready.addListener(new javafx.beans.value.ChangeListener<Boolean>() {
+      @Override public void changed(javafx.beans.value.ObservableValue<? extends Boolean> value, Boolean old, Boolean on) {
+        if (!on) return;
+        ready.removeListener(this);
+        apply.run();
+      }
+    });
   }
 
   private CompletableFuture<NoteTab> openTab(Workspace.Vault v, Path file, boolean select) {
     CompletableFuture<NoteTab> done = new CompletableFuture<>();
     ioThen(() -> new Object[] {context.notes().read(file), NoteTab.DiskStamp.of(file)}, r -> {
+      if (!workspace.vaults().contains(v)) {
+        done.complete(null);
+        return;
+      }
       Optional<NoteTab> raced = tabFor(file);
       if (raced.isPresent()) {
         if (select) tabs.getSelectionModel().select(raced.get());
@@ -1065,7 +1125,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       }
 
       @Override public List<String> suggestLinks(String prefix, int limit) {
-        return linkSuggestions(prefix, v, limit);
+        return linkSuggestions(prefix, v, tab.get(), limit);
       }
 
       @Override public void openInternalLink(String rawTarget) {
@@ -1214,6 +1274,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       }
     });
     graph.node().setVisible(false);
+    graph.node().setManaged(false);
     setGraphContextCheck(n -> graphVisible && graph.contains(n));
     setContextPan((ctx, d) -> {
       if (ctx != UiContext.GRAPH || !graphVisible) return false;
@@ -1268,10 +1329,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   }
 
   private void openKey(skrib.links.NoteKey key) {
+    openKey(key, null);
+  }
+
+  private void openKey(skrib.links.NoteKey key, Consumer<NoteTab> reveal) {
     Optional<Path> f = links.index().file(key);
-    if (f.isPresent() && Files.isRegularFile(f.get())) {
-      if (graphVisible) showGraph(false);
-      openNote(Workspace.canonical(f.get()));
+    if (f.isPresent() && (tabFor(Workspace.canonical(f.get())).isPresent() || Files.isRegularFile(f.get()))) {
+      openNote(f.get(), reveal);
     }
     else flash("That note no longer exists");
   }
@@ -1287,8 +1351,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     }
     graphVisible = show;
     graph.node().setVisible(show);
-    tabs.setVisible(!show);
+    editorArea.requestLayout();
     if (show) {
+      noteNavigation++;
       emptyState.setVisible(false);
       graph.open();
       graph.focus();
@@ -1327,17 +1392,16 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     Workspace.Vault v = from == null ? workspace.active().orElse(null) : workspace.byKey(from.vaultId()).orElse(null);
     if (v == null) return;
     Path fromFile = from == null ? null : links.index().file(from).orElse(null);
-    String raw = ref.raw();
-    if (raw.startsWith("[[") && raw.endsWith("]]")) raw = raw.substring(2, raw.length() - 2); // openLinkIn takes the inner text
-    openLinkIn(raw, v, fromFile);
+    openLinkRef(ref, v, fromFile);
   }
 
   // ---- links (title-based resolution; see docs/LINKS.md)
   /** Titles for [[ autocomplete: same vault first, prefix before substring. */
-  List<String> linkSuggestions(String prefix, Workspace.Vault from, int limit) {
+  List<String> linkSuggestions(String prefix, Workspace.Vault from, NoteTab source, int limit) {
     if (links.isIndexed(from.key())) {
       List<String> out = new ArrayList<>();
-      for (skrib.links.LinkIndex.Suggestion sg : links.index().suggest(prefix == null ? "" : prefix, from.key(), limit)) out.add(sg.linkText());
+      var fromKey = source == null ? new skrib.links.NoteKey(from.key(), "__link_origin__.txt") : links.key(from, source.file());
+      for (skrib.links.LinkIndex.Suggestion sg : links.index().suggest(prefix, fromKey, limit)) out.add(sg.linkText());
       return out;
     }
     String q = prefix == null ? "" : prefix.strip().toLowerCase(Locale.ROOT);
@@ -1363,50 +1427,6 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     return starts.size() > limit ? starts.subList(0, limit) : starts;
   }
 
-  /** Parsed [[raw]] link: optional vault, target path/title, optional heading and display text. */
-  record LinkTarget(String vault, String target, String heading) {
-    static LinkTarget parse(String raw) {
-      String s = raw == null ? "" : raw;
-      int bar = s.indexOf('|');
-      if (bar >= 0) s = s.substring(0, bar);
-      String heading = null;
-      int hash = s.indexOf('#');
-      if (hash >= 0) {
-        heading = s.substring(hash + 1).strip();
-        s = s.substring(0, hash);
-      }
-      String vault = null;
-      int colon = s.indexOf(':');
-      if (colon > 0) {
-        vault = s.substring(0, colon).strip();
-        s = s.substring(colon + 1);
-      }
-      return new LinkTarget(vault, s.strip(), heading);
-    }
-  }
-
-  /** Resolve a link to existing notes (several = ambiguous, best first). */
-  List<Path> resolveLink(LinkTarget lt, Workspace.Vault fromVault, Path fromFile) {
-    Workspace.Vault v = lt.vault() == null ? fromVault : workspace.byName(lt.vault()).orElse(null);
-    if (v == null || lt.target().isEmpty()) return List.of();
-    VaultState st = vaultStates.get(v.key());
-    if (st == null) return List.of();
-    String want = lt.target().replace('\\', '/').toLowerCase(Locale.ROOT);
-    boolean pathQualified = want.contains("/");
-    List<Path> hits = new ArrayList<>();
-    for (Path p : st.notes) {
-      String rel = v.root().relativize(Workspace.canonical(p)).toString().replace('\\', '/');
-      String relNoExt = rel.substring(0, rel.length() - (p.getFileName().toString().length() - NoteFiles.title(p.getFileName().toString()).length()));
-      boolean match = pathQualified ? relNoExt.equalsIgnoreCase(want) || rel.equalsIgnoreCase(want)
-          : NoteFiles.title(p.getFileName().toString()).equalsIgnoreCase(lt.target()) || p.getFileName().toString().equalsIgnoreCase(lt.target());
-      if (match) hits.add(p);
-    }
-    Path folder = fromFile == null ? null : fromFile.getParent();
-    hits.sort(java.util.Comparator.<Path>comparingInt(p -> folder != null && Workspace.key(Workspace.canonical(p).getParent()).equals(Workspace.key(folder)) ? 0 : 1)
-        .thenComparingInt(p -> v.root().relativize(Workspace.canonical(p)).getNameCount()).thenComparing(Path::toString));
-    return hits;
-  }
-
   /** Open the note an internal link points to; offer to create it (explicit confirmation) if missing. */
   void openLink(String raw, NoteTab from) {
     Workspace.Vault fromVault = from != null ? from.vault() : workspace.active().orElse(null);
@@ -1416,76 +1436,111 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   /** Follow [[raw]] written in {@code fromFile} (may be null) of {@code fromVault}. */
   void openLinkIn(String raw, Workspace.Vault fromVault, Path fromFile) {
-    LinkTarget lt = LinkTarget.parse(raw);
-    if (lt.vault() != null && workspace.byName(lt.vault()).isEmpty()) {
-      Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + lt.vault() + "\", which is not open.\n\n"
+    skrib.links.LinkRef ref = skrib.links.LinkParser.parseLiteral("[[" + raw + "]]");
+    if (ref != null) openLinkRef(ref, fromVault, fromFile);
+  }
+
+  private void openLinkRef(skrib.links.LinkRef ref, Workspace.Vault fromVault, Path fromFile) {
+    if (ref.line() != null && ref.lineNumber() == 0) {
+      flash("Invalid line number — use a positive whole number starting at 1");
+      return;
+    }
+    Consumer<NoteTab> reveal = null;
+    if (ref.line() != null) {
+      reveal = tab -> {
+        if (!tab.editor().reveal("line", Integer.toString(ref.lineNumber()))) flash("Line " + ref.lineNumber() + " is outside this note");
+      };
+    } else if (ref.heading() != null && !ref.heading().isBlank()) {
+      reveal = tab -> {
+        if (!tab.editor().reveal("heading", ref.heading())) flash("Heading \"" + ref.heading() + "\" was not found");
+      };
+    }
+    if (ref.target().isEmpty() && ref.vaultName() == null && fromFile != null) {
+      openNote(fromFile, reveal);
+      return;
+    }
+    List<Workspace.Vault> matchingVaults = ref.vaultName() == null ? List.of(fromVault) : workspace.vaults().stream()
+        .filter(v -> v.name().equalsIgnoreCase(ref.vaultName())).toList();
+    if (matchingVaults.isEmpty()) {
+      Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + ref.vaultName() + "\", which is not open.\n\n"
           + "Open that vault (Vault › Open Vault…) to follow the link.");
       return;
     }
-    if (links.isIndexed(fromVault.key()) && fromFile != null) {
-      List<skrib.links.LinkRef> refs = skrib.links.LinkParser.parse("[[" + raw + "]]");
-      if (!refs.isEmpty()) {
-        skrib.links.Resolution r = links.index().resolve(refs.get(0), links.key(fromVault, fromFile));
-        switch (r) {
-          case skrib.links.Resolution.Resolved res -> {
-            if (!res.alternatives().isEmpty()) {
-              flash((res.alternatives().size() + 1) + " notes are called \"" + lt.target() + "\" — opened the closest; use [[folder/"
-                  + lt.target() + "]] to be exact");
-            }
-            openKey(res.target());
-            return;
-          }
-          case skrib.links.Resolution.Ambiguous amb -> {
-            List<String> choices = amb.candidates().stream().map(skrib.links.NoteKey::relPath).toList();
-            javafx.scene.control.ChoiceDialog<String> cd = new javafx.scene.control.ChoiceDialog<>(choices.get(0), choices);
-            cd.initOwner(stage);
-            cd.setTitle("Which note?");
-            cd.setHeaderText(choices.size() + " notes match \"" + lt.target() + "\" equally well.");
-            cd.setContentText("Open:");
-            cd.showAndWait().ifPresent(c -> amb.candidates().stream().filter(k -> k.relPath().equals(c)).findFirst().ifPresent(this::openKey));
-            return;
-          }
-          case skrib.links.Resolution.VaultNotOpen vno -> {
-            Dialogs.info(stage, "Vault not open", "This link points to the vault \"" + vno.vaultName() + "\", which is not open.\n\n"
-                + "Open that vault (Vault › Open vault…) to follow the link.");
-            return;
-          }
-          case skrib.links.Resolution.Unresolved u -> { } // fall through to "create?"
-        }
+    if (matchingVaults.size() > 1) {
+      Dialogs.info(stage, "Ambiguous vault", "More than one open vault is named \"" + ref.vaultName()
+          + "\". Use distinct vault names before following this link.");
+      return;
+    }
+    Workspace.Vault target = matchingVaults.getFirst();
+    var from = fromFile == null ? new skrib.links.NoteKey(fromVault.key(), "__link_origin__.txt") : links.key(fromVault, fromFile);
+    var resolution = links.index().resolve(ref, from);
+    if (!links.isIndexed(target.key()) || resolution instanceof skrib.links.Resolution.Unresolved
+        || resolution instanceof skrib.links.Resolution.VaultNotOpen || resolution instanceof skrib.links.Resolution.AmbiguousVault) {
+      VaultState st = vaultStates.get(target.key());
+      if (st != null && st.notes != null) {
+        var fallback = new skrib.links.LinkIndex();
+        fallback.openVault(target.key(), target.name(), target.root());
+        fallback.putAll(st.notes.stream().map(p -> skrib.links.LinkIndex.parse(links.key(target, p), "")).toList());
+        resolution = fallback.resolve(ref, from);
       }
     }
-    List<Path> hits = links.isIndexed(fromVault.key()) ? List.of() : resolveLink(lt, fromVault, fromFile);
-    if (!hits.isEmpty()) {
-      if (hits.size() > 1) flash(hits.size() + " notes are called \"" + lt.target() + "\" — opened the closest; use [[folder/" + lt.target() + "]] to be exact");
-      openNote(hits.get(0));
+    Consumer<NoteTab> onOpen = reveal;
+    switch (resolution) {
+      case skrib.links.Resolution.Resolved res -> {
+        if (!res.alternatives().isEmpty()) {
+          flash((res.alternatives().size() + 1) + " notes share this title — opened the closest; use the full folder path to be exact");
+        }
+        openResolvedLink(target, res.target(), onOpen);
+        return;
+      }
+      case skrib.links.Resolution.Ambiguous amb -> {
+        List<String> choices = amb.candidates().stream().map(skrib.links.NoteKey::relPath).toList();
+        javafx.scene.control.ChoiceDialog<String> cd = new javafx.scene.control.ChoiceDialog<>(choices.getFirst(), choices);
+        cd.initOwner(stage);
+        cd.setTitle("Which note?");
+        cd.setHeaderText(choices.size() + " notes match \"" + ref.target() + "\" equally well.");
+        cd.setContentText("Open:");
+        cd.showAndWait().ifPresent(c -> openResolvedLink(target, amb.candidates().get(choices.indexOf(c)), onOpen));
+        return;
+      }
+      default -> { }
+    }
+    if (!links.isIndexed(target.key()) && !vaultStates.containsKey(target.key())) {
+      flash("Still indexing " + target.name() + " — try the link again after indexing");
       return;
     }
-    Workspace.Vault target = lt.vault() == null ? fromVault : workspace.byName(lt.vault()).get();
-    if (!target.status().usable() || target.status() == Workspace.Status.READ_ONLY) {
-      Dialogs.info(stage, "Link target missing", "No note \"" + lt.target() + "\" exists in " + target.name() + ".");
+    String name = ref.target();
+    if (name.isEmpty() || ref.line() != null || !target.status().usable() || target.status() == Workspace.Status.READ_ONLY) {
+      Dialogs.info(stage, "Link target missing", "No note \"" + name + "\" exists in " + target.name() + ".");
       return;
     }
-    String title = lt.target().contains("/") ? lt.target().substring(lt.target().lastIndexOf('/') + 1) : lt.target();
+    String title = name.substring(name.lastIndexOf('/') + 1);
     Optional<String> problem = NoteFiles.validateName(title);
     if (problem.isPresent()) {
       Dialogs.error(stage, "Cannot create note", "\"" + title + "\" is not a valid note name: " + problem.get());
       return;
     }
-    Path dir = lt.target().contains("/") ? target.root().resolve(lt.target().substring(0, lt.target().lastIndexOf('/')))
+    Path dir = ref.isPathQualified() ? target.root().resolve(name.substring(0, name.lastIndexOf('/')))
         : (fromFile != null && fromVault == target ? fromFile.getParent() : target.root());
     if (!NoteFiles.isInside(target.root(), dir.resolve(title + ".html")) ) {
       Dialogs.error(stage, "Cannot create note", "The link points outside the vault.");
       return;
     }
-    if (!Dialogs.confirm(stage, "Create linked note", "No note \"" + lt.target() + "\" exists yet.\n\nCreate \"" + title + ".html\" in "
+    if (!Dialogs.confirm(stage, "Create linked note", "No note \"" + name + "\" exists yet.\n\nCreate \"" + title + ".html\" in "
         + target.name() + (dir.equals(target.root()) ? "" : " › " + target.root().relativize(dir).toString().replace('\\', '/')) + "?", "Create note")) return;
     ioThen(() -> {
       Files.createDirectories(dir);
       return NoteFiles.createNote(dir, title, EMPTY_NOTE);
     }, created -> {
       scanVault(target, created);
-      openNote(created);
+      openNote(created, onOpen);
     }, "The note could not be created.", null);
+  }
+
+  private void openResolvedLink(Workspace.Vault vault, skrib.links.NoteKey key, Consumer<NoteTab> reveal) {
+    Path file = vault.root().resolve(key.relPath());
+    if (tabFor(Workspace.canonical(file)).isPresent() || Files.isRegularFile(file)) openNote(file, reveal);
+    else flash("That link's target note no longer exists");
   }
 
   private void openExternal(String url) {
@@ -2391,6 +2446,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   @Override public void searchChanged(String query, boolean allVaults) {
     pendingSearchQuery = query;
+    searchGeneration.incrementAndGet();
     searchDebounce.playFromStart();
     persistSession();
   }
@@ -2424,7 +2480,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   }
 
   @Override public void searchHitActivated(NoteIndex.SearchHit hit) {
-    openNote(hit.path());
+    if (tabFor(Workspace.canonical(hit.path())).isEmpty() && !Files.isRegularFile(hit.path())) {
+      flash("That search result no longer exists");
+      return;
+    }
+    openNote(hit.path(), tab -> {
+      if (!tab.editor().reveal("search", hit.query())) flash("No content match for \"" + hit.query() + "\" in this note");
+    });
   }
 
   // ================================================================== view

@@ -50,15 +50,20 @@ Saving rules:
 
 - Internal: `[[Note]]`, `[[Note|Display text]]`, cross-vault `[[Vault Name:Note]]`. The colon
   cannot appear in note file names, so the syntax is unambiguous.
-- Links are stored as **literal text** in the note: portable and lossless. When a note opens, the
-  editor decorates existing links (`<span class="skrib-link" data-skrib-deco>`). The decoration
-  is display-only and is always removed on save. Links typed or inserted later are shown
-  undecorated until the note is reopened, but they work the same way.
-  Links inside `<code>` and `<pre>` are not decorated.
-- **Open a link:** Ctrl+click, or Ctrl+Enter with the caret inside the link. A plain click places
-  the caret, so editing never jumps to another note by accident. In read-only notes a plain click
-  opens the link.
-- Autocomplete: typing `[[` asks the host for titles. ↑/↓ choose, Enter or Tab accept, Esc closes.
+- Links are stored as **literal text** in the note: portable and lossless. Both editors underline
+  complete links immediately and emphasize any display label without replacing the literal
+  syntax. In TXT, the native textarea cannot style or replace individual substrings; the editor
+  measures a non-editable mirror and paints a separate decoration layer. HTML uses ranges and
+  the same paint layer. Neither path changes the editing document, caret, or undo history.
+- **Open a link:** double-click, Ctrl+click, or Ctrl+Enter with the caret inside it. A plain click
+  places the caret in editable notes. Use Edit › Insert or edit link… (or Ctrl+K) to edit the
+  target and label. See [link syntax](LINKS.md) for heading and logical-line links.
+- Autocomplete: ↑/↓ choose, Enter inserts and opens, Tab or a mouse click inserts only, Esc closes.
+- A sidebar search result scrolls to the first case-insensitive content match in the live editor
+  (including unsaved changes), using the query that produced that result. Whitespace in a query
+  can span line breaks. Filename-only and stale content hits show a status message instead.
+  Search and line highlights are temporary, outside the document, and disappear when editing
+  or clicking in the note, or when another reveal replaces them.
 - External links (`<a href>`) never navigate the editor. Ctrl+click reports `http`, `https` and
   `mailto` URLs to the host, which asks before opening a browser. All other schemes are ignored.
 

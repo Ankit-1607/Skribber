@@ -219,6 +219,18 @@ class NotesTest {
     assertEquals(List.of(), NoteIndex.search(notes, "needle", store, () -> true, 50), "cancelled search returns nothing");
   }
 
+  @Test
+  void searchKeepsOriginalQueryAndFindsVisibleUnicodeAcrossHardBreaks() throws Exception {
+    Path html = Files.writeString(tmp.resolve("Rich.html"), "<p><b>Ém</b>oji<br>&#x1f63a;</p>");
+    Path txt = Files.writeString(tmp.resolve("Plain.txt"), "<ÉMOJI>\r\n😺");
+    NoteStore store = new NoteStore(new BackupManager(tmp.resolve("backup"), 1, 0));
+    var hits = NoteIndex.search(List.of(html, txt), "  éMOJI 😺  ", store, () -> false, 10);
+    assertEquals(List.of(html), hits.stream().map(NoteIndex.SearchHit::path).toList());
+    assertEquals("éMOJI 😺", hits.getFirst().query());
+    assertEquals("Émoji 😺", hits.getFirst().snippet());
+    assertEquals(txt, NoteIndex.search(List.of(html, txt), "<ÉMOJI> 😺", store, () -> false, 10).getFirst().path());
+  }
+
   // ------------------------------------------------------------------ text, export, import
   @Test
   void wordCountIgnoresMarkupAndEntities() {

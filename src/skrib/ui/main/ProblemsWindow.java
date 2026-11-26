@@ -92,6 +92,7 @@ public final class ProblemsWindow {
     return switch (b.reason()) {
       case UNRESOLVED -> "No note with this name" + (b.ref().vaultName() == null ? "" : " in vault \"" + b.ref().vaultName() + "\"");
       case AMBIGUOUS -> b.candidates().size() + " notes match equally: " + names(b.candidates()) + " — use [[folder/name]]";
+      case AMBIGUOUS_VAULT -> "More than one open vault is named \"" + b.ref().vaultName() + "\"";
       case DUPLICATE_TITLE -> "Works, but " + (b.candidates().size() + 1) + " notes share this title (closest one is used)";
       case VAULT_NOT_OPEN -> "Vault \"" + b.ref().vaultName() + "\" is not open (resolves when it is opened)";
     };

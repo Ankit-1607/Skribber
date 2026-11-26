@@ -237,7 +237,7 @@ public final class GraphPane {
       localBtn.setSelected(true); // triggers rebuild
       status.setText("Large vault (" + host.index().size() + " notes): showing the local graph. Choose Global for everything (layout takes a few seconds).");
     } else {
-      rebuild(true);
+      rebuild(model == null);
     }
   }
 

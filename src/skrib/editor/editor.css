@@ -129,14 +129,14 @@ body {
   pointer-events: none;
 }
 .doc ul.checklist > li[data-checked="true"] { color: var(--muted); text-decoration: line-through; }
-/* internal link decoration (removed on save) */
-.skrib-link {
-  color: var(--link);
-  background: var(--link-bg);
-  border-radius: 3px;
-  padding: 0 1px;
-  cursor: pointer;
-}
+/* Editor chrome: never part of either editable document. */
+#skrib-decorations { position: absolute; inset: 0; pointer-events: none; }
+#skrib-measure { position: absolute; visibility: hidden; pointer-events: none; overflow: hidden; }
+#skrib-decorations > div { position: absolute; box-sizing: border-box; border-radius: 2px; }
+#skrib-decorations > .skrib-link { border-bottom: 1px solid var(--link); }
+#skrib-decorations > .skrib-link-label { border-bottom: 2px solid var(--link); }
+#skrib-decorations > .skrib-reveal { background: rgba(233, 166, 20, 0.26); outline: 1px solid #a36900; }
+html.dark #skrib-decorations > .skrib-reveal { background: rgba(255, 202, 76, 0.22); outline-color: #f0bf50; }
 .suggest {
   position: absolute;
   z-index: 10;

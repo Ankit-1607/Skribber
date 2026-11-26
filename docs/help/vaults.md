@@ -36,6 +36,13 @@ your user profile (`%APPDATA%\Skrib`), outside the vault.
 Notes open in tabs. Tabs from different vaults show the vault's colour and name. When you restart
 Skrib, it reopens your vaults, tabs and theme.
 
+## Search
+
+The sidebar searches note names and contents in the selected scope. Opening a result scrolls
+to and highlights its first case-insensitive content match in the live note, including unsaved
+edits. If only the name matched, or the content changed, the status bar says there is no
+content match. The highlight is temporary and does not change the note.
+
 ## Changes made outside Skrib
 
 If a note changes on disk while you have unsaved edits (for example another program or a sync

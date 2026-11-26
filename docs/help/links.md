@@ -3,7 +3,8 @@
 ## Writing a link
 
 Type `[[` and a note name, for example `[[Meeting notes]]`. Suggestions appear as you type
-(**↑/↓** to choose, **Enter** or **Tab** to accept, **Esc** to close). A link
+(**↑/↓** to choose, **Enter** to insert and open, **Tab** or a click to insert only,
+**Esc** to close). A link
 is stored as that literal text, so it stays readable in any other program.
 
 | You type | Links to |
@@ -11,12 +12,23 @@ is stored as that literal text, so it stays readable in any other program.
 | `[[Note]]` | a note named *Note* in the same vault (the same folder is preferred) |
 | `[[Folder/Note]]` | a note in a specific folder |
 | `[[Note#Heading]]` | a heading inside a note |
-| `[[Note\|shown text]]` | *Note*, displayed as *shown text* |
+| `[[Note\|shown text]]` | *Note*, with *shown text* emphasized |
 | `[[Vault name:Note]]` | a note in another open vault |
+| `[[\|line=12\|Note\|Read line 12]]` | logical line 12 of *Note* |
 
-`Ctrl+click` a link, or press `Ctrl+Enter` with the cursor inside it, to open it. If the note does not exist, Skrib
+Use *Edit › Insert or edit link…* (or **Ctrl+K** in the editor) to set the target and optional
+display text. Place the caret inside an existing link to edit it. The editor underlines valid
+links and emphasizes their labels, but leaves the syntax visible so you can still edit it.
+
+Double-click or `Ctrl+click` a link, or press `Ctrl+Enter` with the cursor inside it. If an ordinary linked note does not exist, Skrib
 asks before creating it. If the link points into a vault that is not open, Skrib tells you and
-changes nothing.
+changes nothing. Give vaults distinct names to link to them unambiguously.
+
+A line link counts from **1**. In TXT, each newline starts a new line. In rich text, paragraphs
+and other standard blocks, explicit line breaks, and preserved newlines start new lines.
+Blank lines count; soft wraps don't. Line links scroll to and highlight the line. Inserting or
+removing lines can change their destination, so use a heading link for a named section.
+`[[Note#line=12]]` still refers to a heading named `line=12`.
 
 ## Web links
 
@@ -60,7 +72,8 @@ lines. Missing notes appear as dashed circles.
 - Keyboard: arrow keys move the view, `+` and `−` zoom, `0` fits everything, **Tab** selects the
   next note, **Enter** opens it, **Esc** clears the selection.
 - **List** shows the visible notes as a list, which is easier with a keyboard or screen reader.
-- Press `Ctrl+G` again to return to your notes.
+- Press `Ctrl+G` again, or open a note from a tab, the sidebar, search, backlinks or a graph node
+  to return to the editor. Reopening the graph keeps filters and zoom/pan.
 
 Links are found while Skrib indexes a vault. For a large vault this can take a while the first
 time; progress is shown in the status bar, and clicking it cancels.

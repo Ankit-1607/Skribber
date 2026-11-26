@@ -17,7 +17,7 @@ import skrib.notes.NoteStore;
  * {@link LinkIndex#rename} and {@link NoteScanner#reindex} for the edited notes.
  *
  * <p>Rules: only links that currently resolve to the renamed note are changed. Vault prefix,
- * heading and display text are preserved. A bare-title link stays a bare title if the new title is
+ * heading, line and display text are preserved. A bare-title link stays a bare title if the new title is
  * unique in the vault, otherwise it becomes path-qualified; path-qualified links get the new path.
  * Only exact, contiguous occurrences of the link text outside code and markup are edited; other
  * occurrences (e.g. a link split by formatting tags) are reported as skipped. Applying checks that
@@ -88,7 +88,7 @@ public final class RenameRefactor {
       for (LinkRef r : e.getValue()) {
         if (r.target().isEmpty()) continue; // [[#Heading]]: points at itself, nothing to rename
         String target = r.isPathQualified() || !bareStaysUnique ? to.pathWithoutExtension() : to.title();
-        String updated = LinkRef.format(r.vaultName(), target, r.heading(), r.display());
+        String updated = LinkRef.format(r.vaultName(), target, r.heading(), r.display(), r.line());
         if (updated.equals(r.raw())) continue;
         expected.merge(r.raw(), 1, Integer::sum);
         replacement.put(r.raw(), updated);

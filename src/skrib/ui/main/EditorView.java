@@ -45,6 +45,10 @@ public interface EditorView {
 
   void insertInternalLink(String target, String display);
 
+  void editInternalLink();
+
+  boolean reveal(String kind, String value);
+
   boolean isReadOnly();
 
   ReadOnlyStringProperty bannerProperty();

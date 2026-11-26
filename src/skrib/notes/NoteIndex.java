@@ -25,7 +25,7 @@ public final class NoteIndex {
     public String name() { return path.getFileName().toString(); }
   }
 
-  public record SearchHit(Path path, boolean nameMatch, String snippet) {}
+  public record SearchHit(Path path, boolean nameMatch, String snippet, String query) {}
 
   private NoteIndex() {}
 
@@ -110,28 +110,36 @@ public final class NoteIndex {
    */
   public static List<SearchHit> search(Collection<Path> notes, String query, NoteStore store, BooleanSupplier cancelled, int limit) {
     List<SearchHit> hits = new ArrayList<>();
-    String q = query.toLowerCase(Locale.ROOT).strip();
-    if (q.isEmpty()) return hits;
+    String originalQuery = query.replaceAll("(?U)^\\s+|\\s+$", "").replace("\r\n", "\n").replace('\r', '\n');
+    if (originalQuery.isEmpty()) return hits;
+    String pattern = java.util.Arrays.stream(originalQuery.split("(?U)\\s+"))
+        .map(java.util.regex.Pattern::quote).collect(java.util.stream.Collectors.joining("\\s+"));
+    var matchQuery = java.util.regex.Pattern.compile(pattern, java.util.regex.Pattern.CASE_INSENSITIVE
+        | java.util.regex.Pattern.UNICODE_CASE | java.util.regex.Pattern.UNICODE_CHARACTER_CLASS);
     for (Path p : notes) {
       if (cancelled.getAsBoolean() || hits.size() >= limit) break;
-      boolean nameMatch = p.getFileName().toString().toLowerCase(Locale.ROOT).contains(q);
+      boolean nameMatch = matchQuery.matcher(p.getFileName().toString()).find();
       String snippet = "";
       try {
         if (Files.size(p) <= 5_000_000) {
-          String text = HtmlText.toPlainText(store.read(p));
-          int at = text.toLowerCase(Locale.ROOT).indexOf(q);
-          if (at >= 0) {
-            int from = Math.max(0, at - 30);
-            int to = Math.min(text.length(), at + q.length() + 50);
-            snippet = (from > 0 ? "…" : "") + text.substring(from, to).replace('\n', ' ') + (to < text.length() ? "…" : "");
+          String text = skrib.links.NoteText.forSearch(p.getFileName().toString(), store.read(p));
+          var match = matchQuery.matcher(text);
+          if (match.find()) {
+            int from = Math.max(0, match.start() - 30);
+            int to = Math.min(text.length(), match.end() + 50);
+            if (from > 0 && Character.isLowSurrogate(text.charAt(from))) from--;
+            if (to < text.length() && Character.isLowSurrogate(text.charAt(to))) to++;
+            snippet = (from > 0 ? "…" : "") + text.substring(from, to).replaceAll("\\R", " ")
+                + (to < text.length() ? "…" : "");
           }
         }
       } catch (IOException ignored) {
         // unreadable file: name match only
       }
-      if (nameMatch || !snippet.isEmpty()) hits.add(new SearchHit(p, nameMatch, snippet));
+      if (nameMatch || !snippet.isEmpty()) hits.add(new SearchHit(p, nameMatch, snippet, originalQuery));
     }
     hits.sort(Comparator.comparing((SearchHit h) -> !h.nameMatch()));
     return hits;
   }
+
 }

@@ -56,6 +56,10 @@ public final class NoteEditorView implements EditorView {
 
   @Override public void insertInternalLink(String target, String display) { editor.insertInternalLink(target, display); }
 
+  @Override public void editInternalLink() { editor.command(skrib.editor.EditorCommand.LINK); }
+
+  @Override public boolean reveal(String kind, String value) { return editor.reveal(kind, value); }
+
   @Override public boolean isReadOnly() { return editor.isReadOnly(); }
 
   @Override public ReadOnlyStringProperty bannerProperty() { return editor.bannerProperty(); }

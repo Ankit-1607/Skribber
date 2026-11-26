@@ -36,7 +36,8 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
 
   private void dispatchClick(String selector, boolean ctrl, String xExpr) {
     js("(function(){var el=document.querySelector(" + GSON.toJson(selector) + ");var r=el.getBoundingClientRect();"
-        + "el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:" + ctrl + ",clientX:" + xExpr
+        + "(el.parentElement.id==='skrib-decorations' ? document.elementFromPoint(r.left+r.width/2,r.top+r.height/2) : el)"
+        + ".dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:" + ctrl + ",clientX:" + xExpr
         + ",clientY:r.top+r.height/2}));})()");
   }
 
@@ -53,7 +54,8 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     }
     org.junit.jupiter.api.Assumptions.assumeTrue(focused,
         "window could not get OS focus (another application/test run holds the foreground); real-mouse check skipped");
-    Point2D p = screenPointOf("#doc span.skrib-link");
+    waitFor(5, () -> ed.js("document.querySelector('.skrib-link') !== null").equals(true));
+    Point2D p = screenPointOf(".skrib-link");
     FxRobot robot = new FxRobot();
     robot.clickOn(p); // plain click while editing only places the caret
     assertTrue(host.internal.isEmpty());
@@ -73,14 +75,15 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
   @Test
   void ctrlClickOnInternalLinkCallsHost() throws Exception {
     load("<p>Go to [[Alpha|the alpha note]] now and [[Work:Beta]]</p>", NoteEditor.Kind.HTML);
-    dispatchClick("#doc span.skrib-link", false, "r.left+r.width/2");
+    waitFor(5, () -> ed.js("document.querySelector('.skrib-link') !== null").equals(true));
+    dispatchClick(".skrib-link", false, "r.left+r.width/2");
     assertTrue(host.internal.isEmpty(), "plain click while editing only places the caret");
-    dispatchClick("#doc span.skrib-link", true, "r.left+r.width/2");
+    dispatchClick(".skrib-link", true, "r.left+r.width/2");
     waitFor(5, () -> host.internal.size() == 1);
     assertEquals("Alpha|the alpha note", host.internal.get(0));
     // Ctrl+Enter with the caret inside a link (keyboard alternative)
-    js("(function(){var t=document.querySelectorAll('#doc span.skrib-link')[1].firstChild;var r=document.createRange();"
-        + "r.setStart(t,4);r.collapse(true);var s=getSelection();s.removeAllRanges();s.addRange(r);})()");
+    js("(function(){var t=document.querySelector('#doc p').firstChild;var r=document.createRange();"
+        + "r.setStart(t,t.nodeValue.indexOf('[[Work:')+4);r.collapse(true);var s=getSelection();s.removeAllRanges();s.addRange(r);})()");
     js("document.getElementById('doc').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}))");
     waitFor(5, () -> host.internal.size() == 2);
     assertEquals("Work:Beta", host.internal.get(1));
@@ -113,6 +116,63 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     String out = serialize();
     assertTrue(out.contains("x [[Alphabet]]"), out);
     assertFalse(out.contains("skrib"), out);
+    waitFor(5, () -> host.internal.equals(java.util.List.of("Alphabet")));
+  }
+
+  @Test
+  void textareaAutocompleteScrollsIgnoresStaleResultsAndReusesClosingBrackets() throws Exception {
+    host.titles = java.util.stream.IntStream.range(0, 12).mapToObj(i -> "Alpha " + i).toList();
+    load("prefix |Shown]]", NoteEditor.Kind.TEXT);
+    runFx(() -> {
+      ed.focusEditor();
+      ed.js("document.querySelector('#text').setSelectionRange(7,7)");
+      ed.js("window.responses = []; window.originalSuggestions = Skrib.suggestions;"
+          + "Skrib.suggestions = (id, items) => responses.push([id, items])");
+    });
+    type("[[A");
+    waitFor(5, () -> ((Number) ed.js("responses.length")).intValue() == 1);
+    type("l");
+    waitFor(5, () -> ((Number) ed.js("responses.length")).intValue() == 2);
+    js("originalSuggestions(...responses[0])");
+    assertFalse((Boolean) js("Skrib.hasSuggest()"));
+    js("originalSuggestions(...responses[1])");
+    assertTrue((Boolean) js("Skrib.hasSuggest()"));
+    js("for (let i=0; i<10; i++) document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',"
+        + "{key:'ArrowDown',bubbles:true,cancelable:true}))");
+    assertTrue((Boolean) js("(() => {const s=document.querySelector('#suggest'), a=s.querySelector('.active');"
+        + "return a.textContent==='Alpha 10' && s.scrollTop>0 && a.getBoundingClientRect().bottom<=s.getBoundingClientRect().bottom;})()"));
+    js("document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+    waitFor(5, () -> host.internal.equals(java.util.List.of("Alpha 10|Shown")));
+    assertEquals("prefix [[Alpha 10|Shown]]", serialize());
+    waitFor(5, () -> Boolean.TRUE.equals(ed.js("!!document.querySelector('.skrib-link')")));
+  }
+
+  @Test
+  void freshLinksPaintWithoutChangingEditingHistoryAndDoubleClickOpens() throws Exception {
+    for (NoteEditor.Kind kind : NoteEditor.Kind.values()) {
+      load(kind == NoteEditor.Kind.TEXT ? "start " : "<p>start</p>", kind);
+      if (kind == NoteEditor.Kind.TEXT) js("document.querySelector('#text').setSelectionRange(6,6)");
+      type("[[Target|Shown]]");
+      String snapshot = serialize();
+      String caret = kind == NoteEditor.Kind.TEXT ? "document.querySelector('#text').selectionStart" : "getSelection().anchorOffset";
+      Object position = js(caret);
+      long version = onFx(() -> ed.version());
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("!!document.querySelector('.skrib-link-label')")));
+      assertEquals(position, js(caret));
+      assertEquals(version, onFx(() -> ed.version()));
+      assertEquals(snapshot, serialize());
+      runFx(() -> ed.command(EditorCommand.UNDO));
+      waitFor(5, () -> !serialize().contains("[[Target"));
+      runFx(() -> ed.command(EditorCommand.REDO));
+      assertEquals(snapshot, serialize());
+      int opens = host.internal.size();
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("!!document.querySelector('.skrib-link-label')")));
+      js("(() => {const r=document.querySelector('.skrib-link-label').getBoundingClientRect(),"
+          + "x=r.left+r.width/2,y=r.top+r.height/2;"
+          + "document.elementFromPoint(x,y).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:x,clientY:y}));})()");
+      waitFor(5, () -> host.internal.size() == opens + 1);
+      assertEquals("Target|Shown", host.internal.get(opens));
+    }
   }
 
   @Test

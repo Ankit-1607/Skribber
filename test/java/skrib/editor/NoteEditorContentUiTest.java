@@ -115,9 +115,11 @@ class NoteEditorContentUiTest extends EditorFixture {
   @Test
   void linkDecorationsAreDisplayOnly() throws Exception {
     load("<p>See [[Alpha]] and [[Work:Beta|b]] but <code>[[not a link]]</code></p>", NoteEditor.Kind.HTML);
-    assertEquals(2, ((Number) js("document.querySelectorAll('#doc span.skrib-link').length")).intValue());
+    waitFor(5, () -> ((Number) ed.js("document.querySelectorAll('#skrib-decorations .skrib-link').length")).intValue() == 2);
+    assertEquals(0, ((Number) js("document.querySelectorAll('#doc .skrib-link').length")).intValue());
     runFx(() -> ed.insertInternalLink("Gamma", "g"));
     waitFor(5, () -> ed.version() > 0);
+    waitFor(5, () -> ((Number) ed.js("document.querySelectorAll('#skrib-decorations .skrib-link').length")).intValue() == 3);
     String out = serialize();
     assertTrue(out.contains("[[Gamma|g]]"), out);
     assertFalse(out.contains("skrib") || out.contains("Ctrl+click"), out);

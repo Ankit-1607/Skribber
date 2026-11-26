@@ -173,6 +173,7 @@ public final class BacklinksPanel {
         case Resolution.Resolved res -> new Row(shownText, "→ " + label.apply(res.target())
             + (res.alternatives().isEmpty() ? "" : " (" + (res.alternatives().size() + 1) + " notes share this title)"), res.target(), l.ref(), false);
         case Resolution.Ambiguous a -> new Row(shownText, "⚠ ambiguous: " + a.candidates().size() + " notes match", null, l.ref(), true);
+        case Resolution.AmbiguousVault a -> new Row(shownText, "⚠ more than one vault is named \"" + a.vaultName() + "\"", null, l.ref(), true);
         case Resolution.Unresolved u -> new Row(shownText, "⚠ no such note (open to create)", null, l.ref(), true);
         case Resolution.VaultNotOpen vno -> new Row(shownText, "vault \"" + vno.vaultName() + "\" is not open", null, l.ref(), false);
       };

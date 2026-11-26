@@ -71,6 +71,24 @@ class LinkParserTest {
   }
 
   @Test
+  void lineLinksUsePreviouslyInvalidEmptyTargetForm() {
+    LinkRef old = one("[[New Skrib#line=12|Read line 12]]");
+    assertEquals("line=12", old.heading(), "even line-like headings remain headings");
+    assertNull(old.line());
+    String raw = "[[|line=12|Work Vault:Folder/New Skrib|Read line 12]]";
+    LinkRef line = one(raw);
+    assertEquals(12, line.lineNumber());
+    assertEquals("Work Vault", line.vaultName());
+    assertEquals("Folder/New Skrib", line.target());
+    assertNull(line.heading());
+    assertEquals(raw, LinkRef.format(line.vaultName(), line.target(), line.heading(), line.display(), line.line()));
+    assertEquals("", one("[[|line=1|]]").target());
+    assertEquals(0, one("[[|line=2147483648|Note]]").lineNumber());
+    assertEquals(0, one("[[|line=-1|Note]]").lineNumber());
+    assertNull(LinkParser.parseLiteral("[[|line=12|Note#Heading]]"));
+  }
+
+  @Test
   void tagsRule() {
     Set<String> tags = LinkParser.tags("#Project ideas #todo/later, (#x_1) but not#this or a#b\n"
         + "# Heading\n## Sub\ncolour #fff #a0b0c0 #deadbeef #cafe http://x.org/page#frag [[Note#heading]] #123 #-x #tag-");

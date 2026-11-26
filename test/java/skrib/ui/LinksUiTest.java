@@ -19,6 +19,10 @@ import javafx.scene.control.DialogPane;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
+import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javax.imageio.ImageIO;
@@ -28,9 +32,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import skrib.actions.ActionRegistry;
 import skrib.graph.GraphModel;
+import skrib.notes.NoteIndex;
 import skrib.ui.main.BacklinksPanel;
 import skrib.ui.main.GestureController.UiContext;
 import skrib.ui.main.GraphPane;
+import skrib.ui.main.NoteEditorView;
 import skrib.ui.main.NoteTab;
 
 /** Acceptance: backlinks, tags, cross-vault links, broken links, rename with link update, graph. */
@@ -56,7 +62,22 @@ class LinksUiTest {
 
   private void open(Path p) throws Exception {
     runFx(() -> h.window().noteActivated(p, false));
-    waitFor(15, () -> current() != null && current().file().getFileName().equals(p.getFileName()) && current().editor().readyProperty().get());
+    waitFor(15, () -> current() != null && current().file().equals(p) && current().editor().readyProperty().get());
+  }
+
+  private Object js(String script) {
+    return onFx(() -> ((NoteEditorView) current().editor()).editor().webView().getEngine().executeScript(script));
+  }
+
+  private void waitForReveal() throws Exception {
+    try {
+      waitFor(10, () -> Boolean.TRUE.equals(js("(() => {const mark=document.querySelector('.skrib-reveal');"
+          + "if (!mark) return false; const r=mark.getBoundingClientRect();"
+          + "return window.scrollY>100 && r.top>=0 && r.bottom<=window.innerHeight;})()")));
+    } catch (java.util.concurrent.TimeoutException e) {
+      throw new AssertionError(String.valueOf(js("JSON.stringify({scrollY:window.scrollY, viewport:window.innerHeight,"
+          + "rect:document.querySelector('.skrib-reveal')?.getBoundingClientRect()})")), e);
+    }
   }
 
   @SuppressWarnings("unchecked")
@@ -81,6 +102,127 @@ class LinksUiTest {
       d.getButtonTypes().stream().filter(b -> b.getText().equals(buttonText)).findFirst()
           .ifPresent(b -> ((Button) d.lookupButton(b)).fire());
     });
+  }
+
+  @Test
+  void existingNoteActivationAndTabSwitchDismissGraph() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path a = Files.writeString(vault.resolve("Alpha.txt"), "alpha");
+    Path b = Files.writeString(vault.resolve("Beta.txt"), "beta");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(vault)
+        + "'}],'openVaults':['" + SkribHarness.path(vault) + "'],'activeVault':'" + SkribHarness.path(vault) + "'}"));
+    waitFor(15, () -> h.window().linksForTest().index().size() == 2);
+    open(a);
+    open(b);
+    var graph = onFx(() -> h.window().graphForTest());
+    run("view.graph");
+    waitFor(15, () -> graph.model() != null && !graph.isLayoutRunning());
+    run("graph.zoomIn");
+    double zoom = onFx(graph::scale);
+    open(b);
+    assertFalse(onFx(() -> graph.node().isVisible()), "reopening the current note reveals it");
+    run("view.graph");
+    waitFor(15, () -> !graph.isLayoutRunning());
+    assertEquals(zoom, onFx(graph::scale));
+    run("tab.next");
+    assertEquals(a, current().file());
+    assertFalse(onFx(() -> graph.node().isVisible()), "the tab shortcut reveals the selected note");
+  }
+
+  @Test
+  void searchResultUsesItsOwnQueryInRichTextAndShowsFilenameOnlyFeedback() throws Exception {
+    Path main = Files.createDirectories(tmp.resolve("Main"));
+    Path other = Files.createDirectories(tmp.resolve("Other"));
+    Files.writeString(main.resolve("Home.txt"), "home");
+    Path rich = Files.writeString(other.resolve("Rich.html"), "<p>before</p>".repeat(90) + "<p><b>ÉmO</b>ji 😺</p>");
+    Path nameOnly = Files.writeString(main.resolve("Émoji 😺.txt"), "unrelated");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(main) + "'},{'path':'"
+        + SkribHarness.path(other) + "'}],'openVaults':['" + SkribHarness.path(main) + "','" + SkribHarness.path(other) + "'],'activeVault':'"
+        + SkribHarness.path(main) + "'}"));
+    waitFor(20, () -> h.window().linksForTest().index().size() == 3);
+    open(main.resolve("Home.txt"));
+    TextField field = h.lookup("#searchField");
+    var results = h.<ListView<NoteIndex.SearchHit>>lookup("#searchResults");
+    runFx(() -> {
+      h.scene().getRoot().lookupAll(".toggle-button").stream().filter(n -> n instanceof ToggleButton b && b.getText().equals("All vaults"))
+          .map(n -> (ToggleButton) n).findFirst().orElseThrow().fire();
+      field.setText("émoji 😺");
+    });
+    waitFor(10, () -> results.getItems().stream().anyMatch(x -> x.path().equals(rich)));
+    NoteIndex.SearchHit filenameHit = onFx(() -> results.getItems().stream().filter(x -> x.path().equals(nameOnly)).findFirst().orElseThrow());
+    run("view.graph");
+    runFx(() -> {
+      var hit = results.getItems().stream().filter(x -> x.path().equals(rich)).findFirst().orElseThrow();
+      results.getSelectionModel().select(hit);
+      field.setText("replacement query");
+      results.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+    });
+    waitFor(15, () -> current().file().equals(rich) && current().editor().readyProperty().get());
+    waitForReveal();
+    assertFalse(onFx(() -> h.window().graphForTest().node().isVisible()));
+    assertFalse(onFx(() -> current().isDirty()));
+    assertEquals(Files.readString(rich), onFx(() -> current().editor().getContent()));
+    runFx(() -> h.window().searchHitActivated(filenameHit));
+    waitFor(10, () -> current().file().equals(nameOnly)
+        && h.<Label>lookup("#feedback").getText().contains("No content match"));
+    assertEquals(false, js("!!document.querySelector('.skrib-reveal')"));
+  }
+
+  @Test
+  void doubleClickLineLinkRevealsBlankLineInExistingDirtyCrossVaultNote() throws Exception {
+    Path main = Files.createDirectories(tmp.resolve("Main"));
+    Path other = Files.createDirectories(tmp.resolve("Other"));
+    Path source = Files.writeString(main.resolve("Source.html"), "<p>Go to [[|line=2|Other:Target|blank line]]</p>");
+    String longLine = "many words ".repeat(600);
+    Path target = Files.writeString(other.resolve("Target.txt"), longLine + "\n\nline three");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(main) + "'},{'path':'"
+        + SkribHarness.path(other) + "'}],'openVaults':['" + SkribHarness.path(main) + "','" + SkribHarness.path(other) + "'],'activeVault':'"
+        + SkribHarness.path(main) + "'}"));
+    waitFor(20, () -> h.window().linksForTest().index().size() == 2);
+    open(target);
+    js("Skrib.focus(); document.querySelector('#text').setSelectionRange(" + (longLine.length() + 12) + "," + (longLine.length() + 12)
+        + "); document.execCommand('insertText',false,' dirty')");
+    assertTrue(onFx(() -> current().isDirty()));
+    String dirty = onFx(() -> current().editor().getContent());
+    open(source);
+    waitFor(10, () -> Boolean.TRUE.equals(js("!!document.querySelector('.skrib-link-label')")));
+    js("(() => {const r=document.querySelector('.skrib-link-label').getBoundingClientRect(),"
+        + "x=r.left+r.width/2,y=r.top+r.height/2;"
+        + "document.elementFromPoint(x,y).dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:x,clientY:y}));})()");
+    waitFor(15, () -> current().file().equals(target));
+    waitForReveal();
+    assertTrue(onFx(() -> current().isDirty()));
+    assertEquals(dirty, onFx(() -> current().editor().getContent()));
+    assertEquals(longLine + "\n\nline three", Files.readString(target));
+    assertEquals(14, ((Number) js("document.querySelector('.skrib-reveal').getBoundingClientRect().width")).intValue());
+  }
+
+  @Test
+  void autocompleteOpensDestinationAndLinkDialogEditsLabelWithoutReplacingSourceBuffer() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path source = Files.writeString(vault.resolve("Source.txt"), "draft ");
+    Path target = Files.writeString(vault.resolve("Target.txt"), "destination");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(vault)
+        + "'}],'openVaults':['" + SkribHarness.path(vault) + "'],'activeVault':'" + SkribHarness.path(vault) + "'}"));
+    waitFor(15, () -> h.window().linksForTest().index().size() == 2);
+    open(source);
+    js("Skrib.focus(); document.querySelector('#text').setSelectionRange(6,6); document.execCommand('insertText',false,'[[Tar')");
+    waitFor(10, () -> Boolean.TRUE.equals(js("Skrib.hasSuggest()")));
+    js("document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+    waitFor(15, () -> current().file().equals(target));
+    open(source);
+    assertTrue(onFx(() -> current().isDirty()));
+    assertEquals("draft [[Target]]", onFx(() -> current().editor().getContent()));
+    js("document.querySelector('#text').setSelectionRange(10,10)");
+    Platform.runLater(() -> h.window().actionsForTest().run("edit.link", ActionRegistry.Source.MENU));
+    waitFor(10, () -> dialog() != null && dialog().lookup("#noteLinkDisplay") != null);
+    runFx(() -> {
+      assertEquals("Target", ((TextField) dialog().lookup("#noteLinkTarget")).getText());
+      ((TextField) dialog().lookup("#noteLinkDisplay")).setText("shown");
+    });
+    press("OK");
+    waitFor(10, () -> current().editor().getContent().equals("draft [[Target|shown]]"));
+    assertEquals("draft ", Files.readString(source));
   }
 
   @Test
@@ -119,8 +261,11 @@ class LinksUiTest {
           rows("#backlinksList").stream().filter(r -> r.startsWith("Beta")).findFirst().orElseThrow()));
     });
     waitFor(5, () -> h.window().currentContext() == UiContext.BACKLINKS);
+    run("view.graph");
+    runFx(() -> list("#backlinksList").requestFocus());
+    waitFor(5, () -> h.window().currentContext() == UiContext.BACKLINKS);
     run("context.open");
-    waitFor(10, () -> current().file().getFileName().toString().equals("Beta.html"));
+    waitFor(10, () -> current().file().getFileName().toString().equals("Beta.html") && !h.window().graphForTest().node().isVisible());
 
     // broken links view lists [[Missing]] (not the cross-vault link to a closed vault)
     run("vault.brokenLinks");

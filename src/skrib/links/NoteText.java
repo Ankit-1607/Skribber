@@ -33,6 +33,12 @@ public final class NoteText {
     return blank(source, plainTextCodeRegions(source));
   }
 
+  /** Search includes code and literal TXT, but excludes non-content HTML such as scripts. */
+  public static String forSearch(String fileName, String source) {
+    if (source == null) return "";
+    return isHtml(fileName) ? htmlToText(source, false) : source;
+  }
+
   /**
    * Regions of {@code source} (start inclusive, end exclusive) where a literal link must NOT be
    * edited: code, and for HTML also markup (tags, comments) so attribute values are never touched.
@@ -51,8 +57,11 @@ public final class NoteText {
   }
 
   private static final java.util.Set<String> SKIP = java.util.Set.of("script", "style", "head", "pre", "code", "textarea");
+  private static final java.util.Set<String> NON_CONTENT = java.util.Set.of("script", "style", "head", "textarea", "template");
   private static final java.util.Set<String> BLOCK = java.util.Set.of("br", "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4",
       "h5", "h6", "tr", "td", "th", "table", "blockquote", "hr", "section", "article", "header", "footer", "body", "html", "dd", "dt");
+  private static final java.util.Set<String> SEARCH_BLOCK = java.util.Set.of(
+      "pre", "address", "aside", "details", "dialog", "dl", "figure", "figcaption", "form", "main", "nav", "summary");
 
   /**
    * Single-pass HTML to text for parsing (much cheaper than regex passes on large notes): drops
@@ -61,6 +70,10 @@ public final class NoteText {
    * decodes named basics and numeric character references.
    */
   static String htmlToText(String h) {
+    return htmlToText(h, true);
+  }
+
+  private static String htmlToText(String h, boolean skipCode) {
     int n = h.length();
     StringBuilder sb = new StringBuilder(Math.min(n, 1 << 20));
     int i = 0;
@@ -87,14 +100,14 @@ public final class NoteText {
         while (k < e && Character.isLetterOrDigit(h.charAt(k))) k++;
         String name = h.substring(ns, k).toLowerCase(java.util.Locale.ROOT);
         i = e + 1;
-        if (!closing && SKIP.contains(name) && h.charAt(e - 1) != '/') {
+        if (!closing && (skipCode ? SKIP.contains(name) : NON_CONTENT.contains(name)) && h.charAt(e - 1) != '/') {
           int close = indexOfIgnoreCase(h, "</" + name, i);
           i = close < 0 ? n : Math.max(i, h.indexOf('>', close) + 1);
           if (i == 0) i = n;
           space = appendSpace(sb, space);
           continue;
         }
-        if (BLOCK.contains(name)) {
+        if (BLOCK.contains(name) || !skipCode && SEARCH_BLOCK.contains(name)) {
           trimTrailingSpace(sb);
           if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
           space = true;

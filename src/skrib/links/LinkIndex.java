@@ -62,6 +62,8 @@ public final class LinkIndex {
     UNRESOLVED,
     /** Several equally good targets. */
     AMBIGUOUS,
+    /** Several open vaults share the same display name. */
+    AMBIGUOUS_VAULT,
     /** Resolved, but other notes share the title (informational). */
     DUPLICATE_TITLE,
     /** Explicit link into a vault that is not open (informational, not broken). */
@@ -71,7 +73,7 @@ public final class LinkIndex {
   /** Entry of the broken-link view. */
   public record BrokenLink(NoteKey from, LinkRef ref, Reason reason, List<NoteKey> candidates) {
     public boolean isBroken() {
-      return reason == Reason.UNRESOLVED || reason == Reason.AMBIGUOUS;
+      return reason == Reason.UNRESOLVED || reason == Reason.AMBIGUOUS || reason == Reason.AMBIGUOUS_VAULT;
     }
   }
 
@@ -134,7 +136,7 @@ public final class LinkIndex {
   // ------------------------------------------------------------------ notes
   /** Add or update one note from its parse text ({@link NoteText#extract}). */
   public void put(NoteKey key, String parseText) {
-    NoteInfo info = new NoteInfo(key, LinkParser.parse(parseText), LinkParser.tags(parseText));
+    NoteInfo info = parse(key, parseText);
     write(() -> reresolve(putInternal(info)));
   }
 
@@ -148,7 +150,8 @@ public final class LinkIndex {
 
   /** Parse a note's text into an entry without touching the index (for {@link #putAll}). */
   public static NoteInfo parse(NoteKey key, String parseText) {
-    return new NoteInfo(key, LinkParser.parse(parseText), LinkParser.tags(parseText));
+    return new NoteInfo(key, LinkParser.parse(parseText).stream().filter(r -> r.line() == null || r.lineNumber() > 0).toList(),
+        LinkParser.tags(parseText));
   }
 
   public void remove(NoteKey key) {
@@ -239,14 +242,23 @@ public final class LinkIndex {
 
   /** Title autocomplete: prefix matches before word/substring matches, same vault first. */
   public List<Suggestion> suggest(String query, String vaultId, int limit) {
+    return suggest(query, new NoteKey(vaultId, "__link_origin__.txt"), limit);
+  }
+
+  public List<Suggestion> suggest(String query, NoteKey from, int limit) {
     String q = lower(query == null ? "" : query.trim());
+    String vaultId = from.vaultId();
     return read(() -> {
       record Scored(NoteKey k, int score) {}
       List<Scored> scored = new ArrayList<>();
       for (NoteKey k : notes.keySet()) {
         String t = lower(k.title());
+        Vault v = vaults.get(lower(k.vaultId()));
+        String path = lower(k.pathWithoutExtension());
         int s;
         if (q.isEmpty() || t.startsWith(q)) s = 0;
+        else if (path.startsWith(q) || (v != null
+            && (lower(v.name() + ":" + path).startsWith(q) || lower(v.name() + ":" + t).startsWith(q)))) s = 0;
         else if (t.contains(" " + q) || t.contains("-" + q) || t.contains("_" + q)) s = 1;
         else if (t.contains(q) || lower(k.pathWithoutExtension()).contains(q)) s = 2;
         else continue;
@@ -264,6 +276,8 @@ public final class LinkIndex {
         boolean unique = byTitle.getOrDefault(lower(k.vaultId()) + "|" + lower(k.title()), Set.of()).size() <= 1;
         String target = unique ? k.title() : k.pathWithoutExtension();
         String text = k.vaultId().equalsIgnoreCase(vaultId) ? target : vaultName + ":" + target;
+        LinkRef ref = LinkParser.parseLiteral("[[" + text + "]]");
+        if (ref == null || !(resolveInternal(ref, from) instanceof Resolution.Resolved r) || !r.target().equals(k)) continue;
         out.add(new Suggestion(k, k.title(), vaultName, text));
       }
       return out;
@@ -358,28 +372,17 @@ public final class LinkIndex {
   }
 
   private Resolution resolveInternal(LinkRef ref, NoteKey from) {
-    List<String> vaultIds = new ArrayList<>();
+    String vaultId = from.vaultId();
     if (ref.vaultName() != null) {
-      for (Vault v : vaults.values()) {
-        if (v.name().equalsIgnoreCase(ref.vaultName())) vaultIds.add(v.id());
-      }
-      if (vaultIds.isEmpty()) return new Resolution.VaultNotOpen(ref.vaultName());
-    } else {
-      if (ref.target().isEmpty()) return new Resolution.Resolved(from, List.of());
-      vaultIds.add(from.vaultId());
+      List<Vault> matching = vaults.values().stream().filter(v -> v.name().equalsIgnoreCase(ref.vaultName())).toList();
+      if (matching.isEmpty()) return new Resolution.VaultNotOpen(ref.vaultName());
+      if (matching.size() > 1) return new Resolution.AmbiguousVault(ref.vaultName());
+      vaultId = matching.getFirst().id();
+    } else if (ref.target().isEmpty()) {
+      return new Resolution.Resolved(from, List.of());
     }
     if (ref.target().isEmpty()) return new Resolution.Unresolved(ref.raw());
-    List<Resolution> perVault = new ArrayList<>();
-    for (String vid : vaultIds) perVault.add(resolveInVault(ref.target(), vid, from));
-    if (perVault.size() == 1) return perVault.get(0);
-    List<NoteKey> hits = new ArrayList<>();
-    for (Resolution r : perVault) {
-      if (r instanceof Resolution.Resolved rr) hits.add(rr.target());
-      if (r instanceof Resolution.Ambiguous a) hits.addAll(a.candidates());
-    }
-    if (hits.isEmpty()) return new Resolution.Unresolved(ref.target());
-    if (hits.size() == 1) return new Resolution.Resolved(hits.get(0), List.of());
-    return new Resolution.Ambiguous(sorted(hits)); // same vault name used twice
+    return resolveInVault(ref.target(), vaultId, from);
   }
 
   private Resolution resolveInVault(String target, String vaultId, NoteKey from) {
@@ -425,6 +428,7 @@ public final class LinkIndex {
         Resolution r = l.resolution();
         if (r instanceof Resolution.Unresolved) out.add(new BrokenLink(src, l.ref(), Reason.UNRESOLVED, List.of()));
         else if (r instanceof Resolution.Ambiguous a) out.add(new BrokenLink(src, l.ref(), Reason.AMBIGUOUS, a.candidates()));
+        else if (r instanceof Resolution.AmbiguousVault) out.add(new BrokenLink(src, l.ref(), Reason.AMBIGUOUS_VAULT, List.of()));
         else if (r instanceof Resolution.VaultNotOpen) out.add(new BrokenLink(src, l.ref(), Reason.VAULT_NOT_OPEN, List.of()));
         else if (r instanceof Resolution.Resolved rr && !rr.alternatives().isEmpty()) {
           List<NoteKey> all = new ArrayList<>();

@@ -48,13 +48,14 @@ class RenameRefactorTest {
     note(va, "a", "Old.html", "<p>self [[Old#Top]]</p>");
     note(va, "a", "Home.html", "<p>A [[Old]] B [[old|Shown]] C [[Old#Part|x]] D [[Other]] E Old [[Older]]</p>");
     note(va, "a", "List.txt", "- [[Old]]\n```\n[[Old]] in code\n```\n`[[Old]]`");
-    note(vb, "b", "Far.html", "<p>[[Alpha:Old]] [[Old]]</p>");
+    note(vb, "b", "Far.html", "<p>[[Alpha:Old]] [[Old]] [[|line=12|Alpha:Old|Read line 12]]</p>");
     RenameRefactor.ApplyResult r = RenameRefactor.renameNote(idx, new NoteKey("a", "Old.html"), new NoteKey("a", "New Name.html"), writer);
     assertTrue(r.skipped().isEmpty(), r.skipped().toString());
     assertEquals("<p>A [[New Name]] B [[New Name|Shown]] C [[New Name#Part|x]] D [[Other]] E Old [[Older]]</p>",
         Files.readString(va.resolve("Home.html")));
     assertEquals("- [[New Name]]\n```\n[[Old]] in code\n```\n`[[Old]]`", Files.readString(va.resolve("List.txt")), "code untouched");
-    assertEquals("<p>[[Alpha:New Name]] [[Old]]</p>", Files.readString(vb.resolve("Far.html")), "cross-vault updated, unrelated bare link kept");
+    assertEquals("<p>[[Alpha:New Name]] [[Old]] [[|line=12|Alpha:New Name|Read line 12]]</p>",
+        Files.readString(vb.resolve("Far.html")), "cross-vault updated, unrelated bare link and line suffix kept");
     assertEquals("<p>self [[New Name#Top]]</p>", Files.readString(va.resolve("New Name.html")));
     assertFalse(Files.exists(va.resolve("Old.html")));
     assertEquals(4, idx.backlinks(new NoteKey("a", "New Name.html")).stream().map(LinkIndex.Link::from).distinct().count(), "Home, List, Far and its own self-link");
