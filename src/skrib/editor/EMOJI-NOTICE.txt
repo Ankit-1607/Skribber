@@ -1,0 +1,9 @@
+Twemoji graphics, version 14.1.0
+Copyright Twitter, Inc. and other contributors
+
+Source: https://github.com/jdecked/twemoji/tree/v14.1.0
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Skrib distributes the original PNG artwork without modification. The artwork is
+used only to display emoji; it is not inserted into saved notes.

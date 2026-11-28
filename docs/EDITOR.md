@@ -13,7 +13,7 @@ access. Notes keep their format: HTML notes stay HTML, text notes stay text. Not
 | Rich text / Markdown | Rich text yes, no HTML | Excellent | Headings, emphasis, lists, checklists, quotes, code, tables, links via `execCommand` |
 | Unicode, combining marks, RTL, CJK | Partial; RTL weak | Good (browser engine) | Browser engine (WebKit): RTL with per-block direction, combining marks, CJK preserved (tested) |
 | IME composition | Weak | Good | Browser IME. Skrib suspends autocomplete during composition (tested with synthetic composition events) |
-| Emoji | Monochrome (Prism text) | Engine-dependent | Engine-dependent: **monochrome** in JavaFX 21 (verified, see §6) |
+| Emoji | Monochrome (Prism text) | Engine-dependent | Bundled color artwork, with native font fallback |
 | Images, tables, checklists, code, links | Custom work | Plugins | Custom (small JS), attachments managed by the host |
 | Undo/redo | Built in | Built in | Native WebKit undo stack (all edits use `execCommand`) |
 | Keyboard accessibility | Good | Good | Browser editing keys plus focusable toolbar buttons |
@@ -50,15 +50,16 @@ Saving rules:
 
 - Internal: `[[Note]]`, `[[Note|Display text]]`, cross-vault `[[Vault Name:Note]]`. The colon
   cannot appear in note file names, so the syntax is unambiguous.
-- Links are stored as **literal text** in the note: portable and lossless. Both editors underline
-  complete links immediately and emphasize any display label without replacing the literal
-  syntax. In TXT, the native textarea cannot style or replace individual substrings; the editor
-  measures a non-editable mirror and paints a separate decoration layer. HTML uses ranges and
-  the same paint layer. Neither path changes the editing document, caret, or undo history.
+- Links are stored as **literal text** in the note. Both editors show just the blue, underlined
+  label of a completed labeled link, using a separate display layer. Click the label to put
+  the caret in the link and reveal its syntax. Display changes don't alter the note or undo history.
 - **Open a link:** double-click, Ctrl+click, or Ctrl+Enter with the caret inside it. A plain click
   places the caret in editable notes. Use Edit › Insert or edit link… (or Ctrl+K) to edit the
   target and label. See [link syntax](LINKS.md) for heading and logical-line links.
-- Autocomplete: ↑/↓ choose, Enter inserts and opens, Tab or a mouse click inserts only, Esc closes.
+- Autocomplete also works while composing a line link: ↑/↓ choose, Enter, Tab, or a mouse click
+  inserts without leaving the note, and Esc closes.
+- The left gutter shows the same logical line numbers used by line links. Blank lines count;
+  soft wraps don't. On long notes, the gutter only draws numbers near the visible area.
 - A sidebar search result scrolls to the first case-insensitive content match in the live editor
   (including unsaved changes), using the query that produced that result. Whitespace in a query
   can span line breaks. Filename-only and stale content hits show a status message instead.
@@ -102,12 +103,12 @@ JPEG, GIF, WebP, BMP, up to 25 MB per image. SVG is not inserted, because it can
 
 ## 6. Verified limitations
 
-- **Emoji are monochrome.** JavaFX 21's WebView draws emoji with monochrome glyphs (outline
-  smiley, black apple), and some sequences show a placeholder box. Text is stored and round-trips
-  exactly, including ZWJ sequences, skin tones and flags (test
-  `unicodeEmojiRtlAndCombiningSurviveEditing`). Evidence: `target/ui-shots/editor-light.png` and
-  `emoji-rendering.txt`, produced by `darkThemeAndEmojiRenderingEvidence`. Colour emoji are not
-  claimed.
+- **Emoji:** Supported emoji are drawn in color in both editors using bundled
+  [Twemoji](https://github.com/jdecked/twemoji/tree/v14.1.0) artwork by Twitter, Inc. and
+  contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Notes still store the original Unicode, including joined emoji, skin tones and flags.
+  Emoji outside the bundle, and text during native selection or IME composition, use
+  the system font and may be monochrome or unsupported.
 - **IME:** composition is handled by WebKit. Skrib only suspends `[[` autocomplete during
   composition. This was verified with synthetic composition events; a real Japanese/Chinese IME
   session has not been run.

@@ -18,8 +18,14 @@
   const doc = document.getElementById('doc');
   const text = document.getElementById('text');
   const sug = document.getElementById('suggest');
+  const preview = document.getElementById('skrib-preview');
+  const gutter = document.getElementById('skrib-gutter');
   const decorations = document.getElementById('skrib-decorations');
   const mirror = document.getElementById('skrib-measure');
+  const emojiArt = 'META-INF/resources/webjars/github-com-jdecked-twemoji/14.1.0/72x72/';
+  const emojiSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const emojiStyle = /\p{Emoji_Presentation}|\uFE0F|\u20E3/u;
+  const missingEmoji = new Set();
   const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const DANGEROUS_TAGS = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'FRAME', 'FRAMESET', 'APPLET', 'BASE', 'PORTAL', 'NOSCRIPT']);
   const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'data', 'poster', 'background', 'lowsrc', 'dynsrc']);
@@ -32,7 +38,9 @@
   const state = {
     kind: 'HTML', editable: true, active: false, composing: false, meta: null, seq: 0,
     suggest: null, suggestReq: 0, find: { q: '', index: 0 }, wordsTimer: 0,
-    links: [], paintFrame: 0, reveal: null, revealPending: false, linkEdit: null
+    links: [], paintFrame: 0, reveal: null, revealPending: false, linkEdit: null,
+    projection: null, mouse: null, keepCaretVisible: false,
+    lines: null, plain: null, linkModel: null, emojis: null, htmlRows: null, gutterFrame: 0
   };
 
   window.addEventListener('error', e => send({ t: 'error', msg: String(e.message), line: e.lineno || 0 }));
@@ -179,9 +187,10 @@
         if (!lineSyntax && !target && (hash < 0 || !local.slice(hash + 1).trim())) break;
         const ln = lineSyntax ? inner.slice(6, split).trim() : '';
         const valid = !lineSyntax || (/^[0-9]+$/.test(ln) && Number(ln) > 0 && Number(ln) <= 2147483647);
-        const label = bar >= 0 ? inner.slice(bar + 1) : '';
+        const labelField = bar >= 0 ? inner.slice(bar + 1) : '';
+        const label = lineSyntax ? labelField.replace(/^\s*label=/, '') : labelField;
         links.push({ start, end: i, inner, valid,
-          labelStart: label.trim() ? start + 3 + bar + label.length - label.trimStart().length : -1,
+          labelStart: label.trim() ? j - label.trimStart().length : -1,
           labelEnd: j - label.length + label.trimEnd().length });
         break;
       }
@@ -203,6 +212,11 @@
   const LOGICAL_GROUP = new Set('DL OL TABLE TBODY THEAD TFOOT TR UL'.split(' '));
 
   function logicalLines() {
+    if (!state.lines) state.lines = readLogicalLines();
+    return state.lines;
+  }
+
+  function readLogicalLines() {
     if (state.kind === 'TEXT') {
       let start = 0;
       return text.value.split('\n').map(str => {
@@ -288,8 +302,45 @@
     mirror.style.width = box.width + 'px';
     mirror.style.top = (box.top + window.scrollY - text.scrollTop) + 'px';
     mirror.style.left = (box.left + window.scrollX - text.scrollLeft) + 'px';
-    mirror.textContent = text.value + '\u200b';
-    return mirror.firstChild;
+    if (!state.plain) {
+      // WebKit measures offsets within a text node by walking its rendered lines.
+      // Bound that work with chunks split only at real newlines, never at soft wraps.
+      const lines = logicalLines();
+      const chunks = [];
+      const offsets = new WeakMap();
+      const fragment = document.createDocumentFragment();
+      for (let first = 0; first < lines.length;) {
+        const block = document.createElement('div');
+        const start = lines[first].start;
+        const last = Math.min(first + 128, lines.length);
+        const value = lines.slice(first, last).map(line => line.str).join('\n');
+        const node = document.createTextNode(value + '\u200b');
+        block.appendChild(node);
+        fragment.appendChild(block);
+        offsets.set(node, start);
+        for (let i = first; i < last; i++) {
+          lines[i].node = node;
+          lines[i].offset = lines[i].start - start;
+        }
+        chunks.push({ start, node });
+        first = last;
+      }
+      mirror.replaceChildren(fragment);
+      state.plain = { chunks, offsets };
+    }
+    return state.plain;
+  }
+
+  function plainPoint(measured, offset) {
+    const { chunks } = measured;
+    let low = 0, high = chunks.length;
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1;
+      if (chunks[mid].start <= offset) low = mid;
+      else high = mid;
+    }
+    const { node, start } = chunks[low];
+    return pointRange(node, offset - start);
   }
 
   function richRange(line, start, end) {
@@ -305,24 +356,24 @@
   function rangeFor(line, start, end, measured) {
     if (!measured) return richRange(line, start, end);
     const r = document.createRange();
-    r.setStart(measured, line.start + start);
-    r.setEnd(measured, line.start + end);
+    r.setStart(line.node, line.offset + start);
+    r.setEnd(line.node, line.offset + end);
     return r;
   }
 
   function rectsFor(line, start, end, measured) {
-    const range = rangeFor(line, start, end, measured);
+    const raw = rangeFor(line, start, end, measured);
+    const range = raw && projectRange(raw);
     let rects = range ? Array.from(range.getClientRects()) : [];
-    if (!rects.length && line.anchor) {
+    if (!rects.length && line.anchor && start === end) {
       if (line.point) {
-        const r = document.createRange();
-        r.setStart(line.point.node, line.point.offset);
-        r.collapse(true);
+        const r = projectRange(pointRange(line.point.node, line.point.offset));
         rects = Array.from(r.getClientRects());
       }
       if (!rects.length) {
         const anchor = line.br || line.afterBr || line.anchor;
-        const el = anchor.nodeType === 1 ? anchor : anchor.parentElement;
+        const element = anchor.nodeType === 1 ? anchor : anchor.parentElement;
+        const el = state.projection?.copies.get(element) || element;
         const box = el.getBoundingClientRect();
         const cs = window.getComputedStyle(el);
         const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2 || 18;
@@ -349,7 +400,12 @@
     state.revealPending = false;
     state.composing = false;
     state.links = [];
+    state.mouse = null;
+    state.keepCaretVisible = false;
+    invalidateLayout();
+    mirror.replaceChildren();
     decorations.textContent = '';
+    gutter.textContent = '';
     hideSuggest();
   }
 
@@ -357,8 +413,22 @@
     if (!state.paintFrame) state.paintFrame = requestAnimationFrame(() => { state.paintFrame = 0; paint(); });
   }
 
+  function flushPaint() {
+    if (!state.paintFrame) return;
+    cancelAnimationFrame(state.paintFrame);
+    state.paintFrame = 0;
+    paint();
+  }
+
+  function invalidateLayout() {
+    state.lines = state.plain = state.linkModel = state.emojis = state.htmlRows = null;
+    clearProjection();
+  }
+
   function linkRanges(lines, measured) {
+    if (state.linkModel) return state.linkModel;
     const out = [];
+    if (!(measured ? text.value : doc.textContent).includes('[[')) return state.linkModel = out;
     let fence = false;
     for (const line of lines) {
       const code = measured ? plainCode(line.str, fence) : null;
@@ -370,36 +440,263 @@
         if (code ? code.spans.some(([a, b]) => link.start < b && link.end > a)
           : line.runs.some(r => r.blocked && link.start < r.end && link.end > r.start)) continue;
         const range = rangeFor(line, link.start, link.end, measured);
-        if (range) out.push({ link, line, range, rects: rectsFor(line, link.start, link.end, measured) });
+        if (range) out.push({ link, line, range, rects: [] });
       }
     }
-    return out;
+    return state.linkModel = out;
   }
 
-  function paint() {
-    if (state.composing) return false;
-    if (!state.reveal && !(state.kind === 'TEXT' ? text.value : doc.textContent).includes('[[')) {
-      state.links = [];
-      decorations.textContent = '';
-      return false;
+  function editorElement() {
+    return state.kind === 'TEXT' ? text : doc;
+  }
+
+  function clearProjection() {
+    state.projection = null;
+    preview.hidden = true;
+    preview.replaceChildren();
+    doc.classList.remove('skrib-projected');
+    text.classList.remove('skrib-projected');
+  }
+
+  function pointRange(node, offset) {
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.collapse(true);
+    return range;
+  }
+
+  function editorCaret(measured) {
+    if (state.kind === 'TEXT') {
+      return text.selectionStart === text.selectionEnd ? plainPoint(measured, text.selectionStart) : null;
     }
-    const measured = state.kind === 'TEXT' ? prepareMirror() : null;
-    const lines = logicalLines();
-    const fragment = document.createDocumentFragment();
-    state.links = linkRanges(lines, measured);
-    for (const { link, line, rects } of state.links) {
-      if (!link.valid) continue;
-      for (const rect of rects) paintRect(fragment, rect, 'skrib-link', 1);
-      if (link.labelStart >= 0) {
-        for (const rect of rectsFor(line, link.labelStart, link.labelEnd, measured)) {
-          paintRect(fragment, rect, 'skrib-link-label', 1);
+    const sel = window.getSelection();
+    return sel.rangeCount && sel.isCollapsed && doc.contains(sel.anchorNode) ? sel.getRangeAt(0) : null;
+  }
+
+  function containsCaret(range, caret) {
+    return caret && range.isPointInRange(caret.startContainer, caret.startOffset)
+      && (range.startContainer !== caret.startContainer || range.startOffset !== caret.startOffset)
+      && (range.endContainer !== caret.startContainer || range.endOffset !== caret.startOffset);
+  }
+
+  function emojiRanges(measured) {
+    if (state.emojis) return state.emojis;
+    const ranges = state.emojis = new Map();
+    if (!emojiSegmenter || !emojiStyle.test(measured ? text.value : doc.textContent)) return ranges;
+    const nodes = measured ? measured.chunks.map(c => c.node)
+      : new Set(logicalLines().flatMap(line => line.runs.map(run => run.node)));
+    for (const node of nodes) {
+      if (!emojiStyle.test(node.nodeValue)) continue;
+      const items = [];
+      for (const { segment, index } of emojiSegmenter.segment(node.nodeValue)) {
+        if (!emojiStyle.test(segment) || segment.includes('\uFE0E')) continue;
+        const key = Array.from(segment.includes('\u200D') ? segment : segment.replace(/\uFE0F/g, ''),
+          cp => cp.codePointAt(0).toString(16)).join('-');
+        if (!missingEmoji.has(key)) items.push({ start: index, end: index + segment.length, key });
+      }
+      if (items.length) ranges.set(node, items);
+    }
+    return ranges;
+  }
+
+  // Lay out a display copy, not a modified editing DOM: native selection, input and undo
+  // continue to operate on the literal link. Map display text back to those original offsets.
+  function projectLinks(measured, caret, enabled) {
+    const compact = enabled ? state.links.filter(({ link, range }) =>
+      link.valid && link.labelStart >= 0 && !containsCaret(range, caret)) : [];
+    const existing = state.projection?.compact;
+    if (enabled && existing && existing.length === compact.length && existing.every((item, i) => item === compact[i])) return;
+    const emojis = enabled ? emojiRanges(measured) : null;
+    if (!existing && !compact.length && !emojis?.size) return;
+    clearProjection();
+    state.htmlRows = null;
+    for (const item of state.links) item.compact = false;
+    if (!compact.length && !emojis?.size) return;
+    const edits = new Map();
+    for (const item of compact) {
+      const { link, line } = item;
+      item.compact = true;
+      const runs = measured ? [{ node: line.node, start: 0, end: line.str.length,
+        from: line.offset, to: line.offset + line.str.length }] : line.runs;
+      for (const [start, end, css] of [
+        [link.start, link.labelStart, 'skrib-elided'],
+        [link.labelStart, link.labelEnd, 'skrib-compact-label'],
+        [link.labelEnd, link.end, 'skrib-elided']
+      ]) {
+        for (const run of runs) {
+          if (start >= run.end || end <= run.start) continue;
+          if (!edits.has(run.node)) edits.set(run.node, []);
+          const parts = edits.get(run.node);
+          const from = run.from + Math.max(0, start - run.start);
+          const to = end >= run.end ? run.to : run.from + end - run.start;
+          const previous = parts[parts.length - 1];
+          if (previous && previous[1] === from && previous[2] === css) previous[1] = to;
+          else parts.push([from, to, css]);
         }
       }
     }
+    const copy = measured ? document.createElement('div') : doc.cloneNode(true);
+    if (measured) {
+      copy.className = 'text';
+      for (const child of mirror.children) copy.appendChild(child.cloneNode(true));
+    } else {
+      copy.removeAttribute('id');
+      copy.removeAttribute('contenteditable');
+      copy.removeAttribute('role');
+    }
+    const copies = new Map(), segments = new Map(), originals = new WeakMap();
+    function mapNodes(raw, display) {
+      originals.set(display, { raw, start: 0 });
+      copies.set(raw, display);
+      const icons = emojis?.get(raw) || [];
+      if (edits.has(raw) || icons.length) {
+        const parts = [];
+        segments.set(raw, parts);
+        const fragment = document.createDocumentFragment();
+        let nextIcon = 0;
+        function appendText(parent, start, end, hidden) {
+          if (start >= end) return;
+          const node = document.createTextNode(raw.nodeValue.slice(start, end));
+          originals.set(node, { raw, start });
+          parts.push({ node, start, end, hidden });
+          parent.appendChild(node);
+        }
+        function append(start, end, css) {
+          if (start === end) return;
+          const hidden = css === 'skrib-elided';
+          const parent = css ? document.createElement('span') : fragment;
+          if (css) {
+            parent.className = css;
+            fragment.appendChild(parent);
+          }
+          while (nextIcon < icons.length && icons[nextIcon].start < end) {
+            const icon = icons[nextIcon++];
+            if (hidden || icon.start < start || icon.end > end) continue;
+            appendText(parent, start, icon.start, false);
+            const glyph = document.createElement('span');
+            glyph.className = 'skrib-emoji';
+            originals.set(glyph, { raw, start: icon.start, end: icon.end });
+            parent.appendChild(glyph);
+            appendText(glyph, icon.start, icon.end, false);
+            const img = document.createElement('img');
+            img.alt = '';
+            img.loading = 'lazy';
+            img.addEventListener('load', () => {
+              glyph.classList.add('loaded');
+              if (glyph.isConnected) layoutChanged();
+            }, { once: true });
+            img.addEventListener('error', () => {
+              missingEmoji.add(icon.key);
+              img.remove();
+            }, { once: true });
+            img.src = emojiArt + icon.key + '.png';
+            glyph.appendChild(img);
+            start = icon.end;
+          }
+          appendText(parent, start, end, hidden);
+        }
+        let start = 0;
+        for (const [from, to, css] of edits.get(raw) || []) {
+          append(start, from);
+          append(from, to, css);
+          start = to;
+        }
+        append(start, raw.length);
+        display.replaceWith(fragment);
+      } else {
+        const children = Array.from(display.childNodes);
+        Array.from(raw.childNodes).forEach((child, i) => mapNodes(child, children[i]));
+      }
+    }
+    if (measured) mapNodes(mirror, copy);
+    else mapNodes(doc, copy);
+    for (const el of copy.querySelectorAll('a, area, button, input, select, textarea, summary, [tabindex], [contenteditable]')) {
+      el.tabIndex = -1;
+      el.removeAttribute('contenteditable');
+    }
+    state.projection = { copies, segments, originals, compact };
+    preview.replaceChildren(copy);
+    preview.hidden = false;
+    editorElement().classList.add('skrib-projected');
+  }
+
+  function projectPoint(node, offset, end, visible = false) {
+    const { copies, segments } = state.projection;
+    const parts = segments.get(node);
+    if (parts) {
+      const candidates = parts.filter(p => offset >= p.start && offset <= p.end);
+      let part = candidates.find(p => !p.hidden) || candidates[end ? 0 : candidates.length - 1];
+      if (visible && part.hidden) {
+        const next = parts.find(p => !p.hidden && p.start >= offset);
+        part = next || parts.slice().reverse().find(p => !p.hidden && p.end <= offset) || part;
+      }
+      return [part.node, Math.max(0, Math.min(offset - part.start, part.end - part.start))];
+    }
+    if (node.nodeType === 1 && node.childNodes.length) {
+      const child = node.childNodes[offset === node.childNodes.length ? offset - 1 : offset];
+      if (segments.has(child)) return projectPoint(child, offset === node.childNodes.length ? child.length : 0, end, visible);
+      const display = copies.get(child);
+      return [display.parentNode, Array.prototype.indexOf.call(display.parentNode.childNodes, display)
+        + (offset === node.childNodes.length ? 1 : 0)];
+    }
+    return [copies.get(node), offset];
+  }
+
+  function projectRange(range) {
+    if (!state.projection) return range;
+    const display = document.createRange();
+    display.setStart(...projectPoint(range.startContainer, range.startOffset, false));
+    display.setEnd(...projectPoint(range.endContainer, range.endOffset, true));
+    return display;
+  }
+
+  function paint() {
+    if (window.innerWidth < 2 || window.innerHeight < 2) return false;
+    const measured = state.kind === 'TEXT' ? prepareMirror() : null;
+    const lines = logicalLines();
+    const fragment = document.createDocumentFragment();
+    state.links = state.composing ? [] : linkRanges(lines, measured);
+    const focused = document.activeElement === editorElement();
+    const caret = focused && !state.composing ? editorCaret(measured) : null;
+    projectLinks(measured, caret, !state.composing && (!!caret || !focused));
+    for (const item of state.links) {
+      const { link, line } = item;
+      const start = item.compact ? link.labelStart : link.start;
+      const end = item.compact ? link.labelEnd : link.end;
+      const rects = item.rects = rectsFor(line, start, end, measured);
+      if (!link.valid) continue;
+      for (const rect of rects) paintRect(fragment, rect, 'skrib-link' + (item.compact ? ' skrib-compact-hit' : ''), 1);
+      if (link.labelStart >= 0) {
+        for (const rect of rectsFor(line, link.labelStart, link.labelEnd, measured)) {
+          paintRect(fragment, rect, 'skrib-link-label' + (item.compact ? ' skrib-compact-hit' : ''), 1);
+        }
+      }
+    }
+    if (caret && state.editable && (state.projection || state.keepCaretVisible)) {
+      const displayed = state.projection
+        ? pointRange(...projectPoint(caret.startContainer, caret.startOffset, false, true)) : caret;
+      const rect = displayed.getClientRects()[0];
+      if (rect && rect.height) {
+        if (state.projection) paintRect(fragment, {
+          x: rect.left + window.scrollX, y: rect.top + window.scrollY, width: 1, height: rect.height
+        }, 'skrib-caret', 1);
+        if (state.keepCaretVisible && !state.revealPending) {
+          if (rect.top < 0) window.scrollBy(0, rect.top - 18);
+          else if (rect.bottom > window.innerHeight) window.scrollBy(0, rect.bottom - window.innerHeight + 18);
+        }
+      }
+    }
+    state.keepCaretVisible = false;
     let first = null;
     if (state.reveal) {
       for (const [i, a, b] of revealRanges(lines, state.reveal)) {
-        for (const rect of rectsFor(lines[i], a, b, measured)) {
+        let rects = rectsFor(lines[i], a, b, measured);
+        if (!rects.length) {
+          const item = state.links.find(({ compact, line, link }) => compact && line === lines[i]
+            && a < link.end && b > link.start);
+          if (item) rects = item.rects;
+        }
+        for (const rect of rects) {
           if (!first) first = rect;
           paintRect(fragment, a === b ? { ...rect, width: 0 } : rect, 'skrib-reveal', a === b ? 14 : 1);
         }
@@ -410,7 +707,51 @@
       window.scrollTo(window.scrollX, first.y - window.innerHeight / 3);
       state.revealPending = false;
     }
+    paintLineNumbers();
     return !!first;
+  }
+
+  function lineNumberRow(line, i, measured) {
+    const start = rangeFor(line, 0, 0, measured);
+    const point = start && state.projection
+      ? pointRange(...projectPoint(start.startContainer, start.startOffset, false, true)) : start;
+    const rect = point?.getClientRects()[0];
+    const row = rect?.height ? { y: rect.top + window.scrollY, height: rect.height }
+      : rectsFor(line, 0, 0, measured)[0] || rectsFor(line, 0, line.str.length, measured)[0];
+    return row && { ...row, number: i + 1 };
+  }
+
+  function paintLineNumbers() {
+    if (!state.lines || !window.innerHeight) return;
+    const { lines, plain } = state;
+    const top = window.scrollY - 32, bottom = window.scrollY + window.innerHeight + 32;
+    // Plain-text rows are ordered by position. In HTML, table cells and floats can
+    // put later logical lines above earlier ones, so sort the cached layout first.
+    let rows = state.htmlRows;
+    if (!plain && !rows) {
+      rows = state.htmlRows = lines.map((line, i) => lineNumberRow(line, i, null))
+        .filter(Boolean).sort((a, b) => a.y - b.y);
+    }
+    const rowAt = plain ? i => lineNumberRow(lines[i], i, plain) : i => rows[i];
+    const count = plain ? lines.length : rows.length;
+    let low = 0, high = count;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (rowAt(mid).y < top) low = mid + 1;
+      else high = mid;
+    }
+    const fragment = document.createDocumentFragment();
+    for (let i = low; i < count; i++) {
+      const { y, height, number } = rowAt(i);
+      if (y > bottom) break;
+      const mark = document.createElement('div');
+      mark.className = 'skrib-line-number';
+      mark.textContent = number;
+      mark.style.top = y + 'px';
+      mark.style.height = height + 'px';
+      fragment.appendChild(mark);
+    }
+    gutter.replaceChildren(fragment);
   }
 
   function revealRanges(lines, { kind, value }) {
@@ -458,9 +799,20 @@
     return found;
   }
 
-  window.addEventListener('resize', schedulePaint);
+  function layoutChanged() {
+    state.htmlRows = null;
+    schedulePaint();
+  }
+
+  window.addEventListener('resize', layoutChanged);
+  window.addEventListener('scroll', () => {
+    if (!state.gutterFrame) state.gutterFrame = requestAnimationFrame(() => {
+      state.gutterFrame = 0;
+      if (!state.paintFrame) paintLineNumbers();
+    });
+  });
   text.addEventListener('scroll', schedulePaint);
-  doc.addEventListener('load', schedulePaint, true);
+  doc.addEventListener('load', layoutChanged, true);
 
   // ------------------------------------------------------------------ load / serialize
   function loadHtml(p) {
@@ -544,12 +896,15 @@
   }
   function changed() {
     state.reveal = null;
+    state.keepCaretVisible = !!state.projection;
+    invalidateLayout();
     schedulePaint();
     send({ t: 'input' });
     clearTimeout(state.wordsTimer);
     state.wordsTimer = setTimeout(words, 300);
   }
   function grow() {
+    if (window.innerWidth < 2 || window.innerHeight < 2) return;
     text.style.height = 'auto';
     text.style.height = Math.max(text.scrollHeight, window.innerHeight) + 'px';
   }
@@ -564,14 +919,17 @@
     if (!state.composing) checkSuggest();
   });
   for (const el of [doc, text]) {
-    el.addEventListener('compositionstart', () => { state.composing = true; hideSuggest(); });
+    el.addEventListener('compositionstart', () => { state.composing = true; hideSuggest(); paint(); });
     el.addEventListener('compositionend', () => {
       state.composing = false;
       schedulePaint();
       requestAnimationFrame(() => { if (!state.composing && document.activeElement === el) checkSuggest(); });
     });
-    el.addEventListener('blur', hideSuggest);
+    el.addEventListener('focus', schedulePaint);
+    el.addEventListener('blur', () => { hideSuggest(); schedulePaint(); });
+    el.addEventListener('keyup', () => { if (state.links.length || state.emojis?.size) schedulePaint(); });
   }
+  text.addEventListener('select', schedulePaint);
   window.addEventListener('resize', () => { if (state.kind === 'TEXT') grow(); });
 
   // ------------------------------------------------------------------ commands
@@ -665,7 +1023,7 @@
   function caretRect() {
     const sel = window.getSelection();
     if (!sel.rangeCount) return null;
-    const r = sel.getRangeAt(0).cloneRange();
+    const r = projectRange(sel.getRangeAt(0)).cloneRange();
     const rect = r.getClientRects()[0];
     if (rect) return rect;
     if (r.startContainer.nodeType === 3 && r.startOffset > 0) {
@@ -677,11 +1035,7 @@
   }
 
   function textareaCaretRect() {
-    const n = prepareMirror();
-    const r = document.createRange();
-    r.setStart(n, text.selectionStart);
-    r.collapse(true);
-    return r.getBoundingClientRect();
+    return projectRange(plainPoint(prepareMirror(), text.selectionStart)).getBoundingClientRect();
   }
 
   function checkSuggest() {
@@ -698,7 +1052,7 @@
         || inside(node, 'pre, code, a')) return hideSuggest();
       before = node.nodeValue.slice(0, sel.anchorOffset);
     }
-    const m = /\[\[([^\[\]|#\r\n]{0,80})$/.exec(before);
+    const m = /\[\[(?:(\|line=[ \t]*[0-9]+[ \t]*)$|((?:\|line=[ \t]*[0-9]+[ \t]*\|)?)([^\[\]|#\r\n]{0,80})$)/.exec(before);
     if (!m || before[m.index - 1] === '\\') return hideSuggest();
     if (state.kind === 'TEXT') {
       const lineStart = before.lastIndexOf('\n') + 1;
@@ -708,24 +1062,25 @@
       const code = plainCode(text.value.slice(lineStart, end), fence);
       if (code.blocked || code.spans.some(([a, b]) => m.index - lineStart < b && before.length - lineStart > a)) return hideSuggest();
     }
-    if (suggestCurrent(state.suggest) && state.suggest.start === m.index && state.suggest.q === m[1]) return;
+    if (suggestCurrent(state.suggest) && state.suggest.start === m.index) return;
     hideSuggest();
     state.suggest = {
       start: m.index, end: before.length, node,
-      q: m[1], items: [], active: -1, req: ++state.suggestReq
+      prefix: m[1] || m[2], needsPipe: !!m[1], q: m[3] || '',
+      items: [], active: -1, req: ++state.suggestReq
     };
-    send({ t: 'suggest', q: m[1], id: state.suggest.req });
+    send({ t: 'suggest', q: state.suggest.q, id: state.suggest.req });
   }
 
   function suggestCurrent(s) {
     if (!s || state.composing || !state.editable) return false;
     if (state.kind === 'TEXT') {
       return !s.node && text.selectionStart === s.end && text.selectionEnd === s.end
-        && text.value.slice(s.start, s.end) === '[[' + s.q;
+        && text.value.slice(s.start, s.end) === '[[' + s.prefix + s.q;
     }
     const sel = window.getSelection();
     return !!s.node && sel.isCollapsed && sel.anchorNode === s.node && sel.anchorOffset === s.end
-      && s.node.nodeValue.slice(s.start, s.end) === '[[' + s.q;
+      && s.node.nodeValue.slice(s.start, s.end) === '[[' + s.prefix + s.q;
   }
 
   function suggestions(id, items) {
@@ -750,10 +1105,11 @@
       d.textContent = title;
       d.setAttribute('role', 'option');
       d.addEventListener('mousedown', e => e.preventDefault());
-      d.addEventListener('click', () => accept(i, false));
+      d.addEventListener('click', () => accept(i));
       sug.appendChild(d);
     });
     sug.hidden = false;
+    flushPaint();
     const r = (state.kind === 'TEXT' ? textareaCaretRect() : caretRect()) || { left: 30, top: 10, bottom: 30 };
     const cap = Math.max(24, Math.max(r.top, window.innerHeight - r.bottom) - 6);
     sug.style.maxHeight = Math.min(182, cap) + 'px';
@@ -783,7 +1139,7 @@
     sug.hidden = true;
   }
 
-  function accept(i, open) {
+  function accept(i) {
     const s = state.suggest;
     if (!suggestCurrent(s) || !s.items[i]) return hideSuggest();
     const tail = (s.node ? s.node.nodeValue : text.value).slice(s.end);
@@ -791,14 +1147,14 @@
     const close = closed || /^\]/.exec(tail);
     let suffix = '';
     if (closed) {
-      const remainder = closed[0].slice(0, -2);
+      const remainder = closed[0].slice(s.needsPipe && closed[0].startsWith('|') ? 1 : 0, -2);
       const bar = remainder.indexOf('|');
       const main = bar < 0 ? remainder : remainder.slice(0, bar);
       const hash = main.indexOf('#', main.indexOf(':') + 1);
       const suffixAt = hash < 0 ? bar : hash;
-      if (suffixAt >= 0) suffix = remainder.slice(suffixAt);
+      if (suffixAt >= 0 && (!s.prefix || bar >= 0)) suffix = remainder.slice(s.prefix ? bar : suffixAt);
     }
-    const value = s.items[i] + suffix;
+    const value = s.prefix + (s.needsPipe ? '|' : '') + s.items[i] + suffix;
     const raw = '[[' + value + ']]';
     const end = s.end + (close ? close[0].length : 0);
     hideSuggest();
@@ -812,31 +1168,35 @@
       sel.removeAllRanges();
       sel.addRange(r);
     }
-    if (document.execCommand('insertText', false, raw) && open) send({ t: 'link', target: value });
+    document.execCommand('insertText', false, raw);
   }
 
   // ------------------------------------------------------------------ keys & clicks
+  function suggestionKey(key) {
+    const s = state.suggest;
+    if (state.composing || !s) return false;
+    if (key === 'Escape') {
+      hideSuggest();
+      return true;
+    }
+    if (!suggestCurrent(s) || sug.hidden || s.active < 0) return false;
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      s.active = (s.active + (key === 'ArrowDown' ? 1 : s.items.length - 1)) % s.items.length;
+      updateActive();
+    } else if (key === 'Enter' || key === 'Tab') {
+      accept(s.active);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   function onKey(e) {
     if (state.composing || e.isComposing || e.keyCode === 229) return;
-    const s = state.suggest;
     const ctrl = e.ctrlKey || e.metaKey;
-    if (s && e.key === 'Escape') {
+    if (!ctrl && !e.altKey && !e.shiftKey && suggestionKey(e.key)) {
       e.preventDefault();
-      hideSuggest();
       return;
-    }
-    if (suggestCurrent(s) && !sug.hidden && s.active >= 0 && !ctrl && !e.altKey && !e.shiftKey) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        s.active = (s.active + (e.key === 'ArrowDown' ? 1 : s.items.length - 1)) % s.items.length;
-        updateActive();
-        e.preventDefault();
-        return;
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        accept(s.active, e.key === 'Enter');
-        return;
-      }
     }
     if (ctrl && e.key === 'Enter') {
       e.preventDefault();
@@ -891,7 +1251,7 @@
 
   function linkAtCaret() {
     if (state.composing) return null;
-    if (state.paintFrame) paint();
+    flushPaint();
     if (state.kind === 'TEXT') {
       const offset = text.selectionStart;
       return state.links.find(({ link, line }) => offset >= line.start + link.start && offset < line.start + link.end);
@@ -904,17 +1264,65 @@
 
   function linkAtPoint(e) {
     if (state.composing) return null;
-    if (state.paintFrame) paint();
+    flushPaint();
     const x = e.clientX + window.scrollX, y = e.clientY + window.scrollY;
     return state.links.find(({ rects }) => rects.some(r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height));
   }
 
   function followClick(e) {
     if (e.button !== 0 || (e.type === 'click' && e.detail > 1)) return;
-    const item = linkAtPoint(e);
+    const item = e.type === 'dblclick' && sameMousePoint(state.mouse, e) && state.mouse.item
+      || linkAtPoint(e);
     if (!item) return;
     e.preventDefault();
     send({ t: 'link', target: item.link.inner });
+  }
+
+  function sameMousePoint(mouse, e) {
+    return mouse && Math.abs(mouse.x - e.clientX) <= 4 && Math.abs(mouse.y - e.clientY) <= 4;
+  }
+
+  function previewPoint(e) {
+    if (!state.projection) return null;
+    preview.style.pointerEvents = 'auto';
+    const glyph = document.elementFromPoint(e.clientX, e.clientY)?.closest('.skrib-emoji.loaded');
+    const point = document.caretRangeFromPoint(e.clientX, e.clientY);
+    preview.style.pointerEvents = '';
+    const icon = glyph && state.projection.originals.get(glyph);
+    if (icon?.end !== undefined) {
+      const { raw, start, end } = icon;
+      const box = glyph.getBoundingClientRect();
+      return { node: raw, offset: e.clientX < box.left + box.width / 2 ? start : end };
+    }
+    if (!point) return null;
+    const original = state.projection.originals.get(point.startContainer);
+    // Element boundary offsets can differ when a clone text node was split into spans.
+    if (!original || original.raw.nodeType !== 3) return null;
+    return { node: original.raw, offset: original.start + point.startOffset };
+  }
+
+  function editProjectedClick(e) {
+    if (!state.editable || e.button !== 0 || e.detail > 1 || e.shiftKey) return;
+    const mouse = sameMousePoint(state.mouse, e) ? state.mouse : null;
+    const item = mouse ? mouse.item : linkAtPoint(e);
+    const point = mouse?.point || previewPoint(e);
+    if (!point && !item?.compact) return;
+    const measured = state.kind === 'TEXT' ? state.plain : null;
+    const raw = item?.compact && rangeFor(item.line, item.link.labelStart, item.link.labelEnd, measured);
+    const at = raw && (!point || !raw.isPointInRange(point.node, point.offset))
+      ? { node: raw.startContainer, offset: raw.startOffset } : point;
+    editorElement().focus({ preventScroll: true });
+    if (measured) {
+      const offset = measured.offsets.get(at.node) + at.offset;
+      text.setSelectionRange(offset, offset);
+    }
+    else {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(pointRange(at.node, at.offset));
+    }
+    state.keepCaretVisible = true;
+    schedulePaint();
   }
 
   function beginLinkEdit() {
@@ -951,9 +1359,13 @@
   text.addEventListener('keydown', onKey);
   document.addEventListener('selectionchange', () => {
     if (state.suggest && !suggestCurrent(state.suggest)) hideSuggest();
+    if (state.links.length || state.emojis?.size) schedulePaint();
   });
   for (const el of [doc, text]) {
-    el.addEventListener('mousedown', () => {
+    el.addEventListener('mousedown', e => {
+      if (e.detail < 2 || !sameMousePoint(state.mouse, e)) {
+        state.mouse = { x: e.clientX, y: e.clientY, item: linkAtPoint(e), point: previewPoint(e) };
+      }
       if (state.reveal) { state.reveal = null; schedulePaint(); }
       hideSuggest();
     });
@@ -985,10 +1397,12 @@
       }
     }
     if (ctrl || !state.editable) followClick(e);
+    else editProjectedClick(e);
   }, true);
 
   text.addEventListener('click', e => {
     if (e.ctrlKey || e.metaKey) followClick(e);
+    else editProjectedClick(e);
   });
 
   // pasted HTML goes through the same sanitiser and resource neutraliser
@@ -1172,6 +1586,7 @@
     scrollFraction: () => { const m = scrollMetrics(); return Math.min(1, m.y / m.max); },
     atEnd: () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
     wantsSuggestions: id => !!state.suggest && state.suggest.req === id && suggestCurrent(state.suggest),
+    suggestionKey,
     dismissSuggestions: () => { const open = !!state.suggest; hideSuggest(); return open; },
     hasSuggest: () => !sug.hidden
   };

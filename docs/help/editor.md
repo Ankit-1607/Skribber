@@ -11,7 +11,18 @@ Notes are saved as HTML (`.html`) or plain text (`.txt`). Plain-text notes stay 
 does not convert them.
 
 Unicode text, including accented letters, non-Latin scripts and emoji, is saved exactly as you
-type it (UTF-8).
+type it (UTF-8). Supported emoji appear in color without an internet connection. Emoji not in
+the bundled set use the system font. Color artwork: Twemoji, by Twitter, Inc. and contributors,
+licensed under CC BY 4.0.
+
+The left gutter shows the line numbers used by [line links](help:links). Blank lines count;
+soft wraps don't.
+
+## Tabs
+
+Right-click a Skrib's tab title to close that tab, close tabs to its left or right, close all
+other tabs, or close all tabs. If the affected notes have unsaved edits and autosave is off,
+Skrib asks whether to save, discard, or cancel.
 
 ## Images
 

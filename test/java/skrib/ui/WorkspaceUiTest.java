@@ -10,15 +10,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.scene.Node;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.ListView;
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TabPane;
+import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.PickResult;
+import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import skrib.ui.main.NoteTab;
+import skrib.ui.main.NoteEditorView;
 
 /** Acceptance: two vaults, tabs with vault identity, save, close, session restore. */
 @Tag("ui")
@@ -41,6 +51,123 @@ class WorkspaceUiTest {
 
   private NoteTab current() {
     return onFx(() -> (NoteTab) tabs().getSelectionModel().getSelectedItem());
+  }
+
+  private void open(Path file) throws Exception {
+    runFx(() -> h.window().noteActivated(file, false));
+    waitFor(15, () -> current() != null && current().file().equals(file) && current().editor().readyProperty().get());
+  }
+
+  private void startVault(Path vault) throws Exception {
+    String path = SkribHarness.path(vault);
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'autosave':false,'openVaults':['"
+        + path + "'],'activeVault':'" + path + "'}"));
+    h.focus();
+  }
+
+  private Object js(NoteTab tab, String script) {
+    return onFx(() -> ((NoteEditorView) tab.editor()).editor().webView().getEngine().executeScript(script));
+  }
+
+  @Test
+  void rightArrowMovesCaretButDoesNotSwitchNotesAtTheEnd() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path rich = Files.writeString(vault.resolve("Rich.html"), "<p>text</p>");
+    Path plain = Files.writeString(vault.resolve("Plain.txt"), "text");
+    startVault(vault);
+    open(rich);
+    open(plain);
+    for (Path file : List.of(rich, plain)) {
+      open(file);
+      NoteTab tab = current();
+      runFx(() -> tab.editor().focusEditor());
+      boolean html = file.equals(rich);
+      js(tab, html ? "getSelection().collapse(document.querySelector('#doc p').firstChild,3)"
+          : "document.querySelector('#text').setSelectionRange(3,3)");
+      String caret = html ? "getSelection().anchorOffset" : "document.querySelector('#text').selectionStart";
+      h.robot().type(KeyCode.RIGHT);
+      waitFor(5, () -> ((Number) js(tab, caret)).intValue() == 4);
+      h.robot().type(KeyCode.RIGHT);
+      assertEquals(tab, current());
+      assertEquals(4, ((Number) js(tab, caret)).intValue());
+    }
+  }
+
+  @Test
+  void tabContextMenuTargetsTheClickedTabAndProtectsUnsavedEdits() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path left = Files.writeString(vault.resolve("Left.txt"), "left");
+    Path middle = Files.writeString(vault.resolve("Middle.txt"), "middle");
+    Path right = Files.writeString(vault.resolve("Right.txt"), "right");
+    startVault(vault);
+    open(left);
+    NoteTab first = current();
+    open(middle);
+    NoteTab anchor = current();
+    open(right);
+    chooseTabClose(anchor, "Close Skribs to the right");
+    waitFor(5, () -> tabCount() == 2);
+    assertEquals(List.of(first, anchor), onFx(() -> List.copyOf(tabs().getTabs())));
+    open(middle);
+    open(right);
+    NoteTab last = current();
+    for (NoteTab tab : List.of(first, last)) {
+      runFx(() -> tabs().getSelectionModel().select(tab));
+      js(tab, "Skrib.focus(); document.execCommand('insertText',false,'edited ')");
+    }
+    waitFor(5, () -> first.isDirty() && last.isDirty());
+    chooseTabClose(anchor, "Close all Skribs but this");
+    dismissClosePrompt("Cancel");
+    assertEquals(3, tabCount());
+    assertTrue(onFx(() -> first.isDirty() && last.isDirty()));
+    chooseTabClose(anchor, "Close Skribs to the left");
+    dismissClosePrompt("Save");
+    waitFor(5, () -> tabCount() == 2);
+    assertTrue(Files.readString(left).contains("edited "));
+    chooseTabClose(anchor, "Close all Skribs but this");
+    dismissClosePrompt("Don't Save");
+    waitFor(5, () -> tabCount() == 1 && current() == anchor);
+    assertEquals("right", Files.readString(right));
+    open(right);
+    chooseTabClose(anchor, "Close current Skrib");
+    waitFor(5, () -> tabCount() == 1 && current().file().equals(right));
+    chooseTabClose(current(), "Close all Skribs");
+    waitFor(5, () -> tabCount() == 0);
+    assertTrue(Files.isRegularFile(middle));
+  }
+
+  private void chooseTabClose(NoteTab tab, String label) throws Exception {
+    runFx(() -> {
+      Node header = tab.getGraphic();
+      var at = header.localToScreen(0, header.getBoundsInLocal().getHeight());
+      Event.fireEvent(header, new ContextMenuEvent(ContextMenuEvent.CONTEXT_MENU_REQUESTED, 0, 0,
+          at.getX(), at.getY(), false, new PickResult(header, 0, 0)));
+    });
+    waitFor(5, () -> tab.getContextMenu().isShowing());
+    Platform.runLater(() -> {
+      var menu = tab.getContextMenu();
+      MenuItem action = menu.getItems().stream()
+          .flatMap(item -> item instanceof Menu submenu ? submenu.getItems().stream() : java.util.stream.Stream.of(item))
+          .filter(item -> label.equals(item.getText())).findFirst().orElseThrow();
+      menu.hide();
+      action.fire();
+    });
+  }
+
+  private void dismissClosePrompt(String button) throws Exception {
+    waitFor(5, () -> closePrompt() != null);
+    runFx(() -> {
+      DialogPane prompt = closePrompt();
+      ButtonType choice = prompt.getButtonTypes().stream().filter(b -> b.getText().equalsIgnoreCase(button))
+          .findFirst().orElseThrow();
+      ((javafx.scene.control.Button) prompt.lookupButton(choice)).fire();
+    });
+    waitFor(5, () -> closePrompt() == null);
+  }
+
+  private DialogPane closePrompt() {
+    return Window.getWindows().stream().filter(Window::isShowing).map(w -> w.getScene().getRoot())
+        .filter(DialogPane.class::isInstance).map(DialogPane.class::cast).findFirst().orElse(null);
   }
 
   private Node treeCell(String text) throws Exception {

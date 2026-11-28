@@ -46,18 +46,20 @@ Parsing rules (`LinkParser`):
 
 Use **Edit › Insert or edit link…** or **Ctrl+K** inside either editor. With the caret inside
 a link, the dialog edits its target and optional display text. For a line link enter, for example,
-`|line=12|Work:Projects/New Skrib` in Target. Both editors underline complete links as you type
-and emphasize the label, while leaving the literal syntax visible for caret placement, undo and
-plain-text interoperability. The TXT editor uses a native textarea, so it cannot hide the
-target or substitute styled inline text. The underlines and navigation highlights are a
-separate display layer, not saved markup.
+`|line=12|Work:Projects/New Skrib` in Target. In both editors, a completed link with display
+text shows just its blue, underlined label. Click the label to reveal the raw syntax for
+editing. In a line link, `label=` is optional: `[[|line=12|Note|label=Read line 12]]` displays
+`Read line 12`. The note still stores the full link as literal text.
 
-Double-click, Ctrl+click, or press Ctrl+Enter inside a link to follow it. Simply clicking in an
-editable note places the caret. In autocomplete, ↑/↓ scroll through suggestions, Enter inserts
-the link and opens its destination, Tab or a click inserts only, and Esc dismisses. An empty
-list does not take over ordinary editing keys. Navigation keeps unsaved source and target edits.
+Double-click, Ctrl+click, or press Ctrl+Enter inside a link to follow it. Suggestions appear
+after `[[` or after entering a line number in `[[|line=12`. Continue typing `|` and a note name
+to filter the line-link suggestions. Use ↑/↓ to scroll through suggestions, Enter, Tab, or a
+click to insert without opening the destination, and Esc to dismiss. An empty list
+does not take over ordinary editing keys. Navigation keeps unsaved source and target edits.
 
 ### What a line number means
+
+Use the numbers in the editor's left gutter when writing a line link.
 
 - **TXT:** line 1 is the start of the note. Each physical line break begins a new logical line;
   empty lines, including a final empty line after a newline, count. Soft wraps do not count.

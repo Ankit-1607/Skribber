@@ -144,6 +144,11 @@ public final class NoteEditor extends StackPane {
     view.setPrefSize(100, 100); // small preference: the BorderPane centre gives it all remaining space
     view.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
     view.addEventFilter(KeyEvent.KEY_PRESSED, this::onKeyPressed);
+    addEventHandler(KeyEvent.KEY_PRESSED, e -> {
+      // The WebView has already had its turn. At a document boundary it can leave an
+      // arrow unhandled; don't let the enclosing TabPane treat that as tab navigation.
+      if (e.getTarget() == view && (e.getCode() == KeyCode.RIGHT || e.getCode() == KeyCode.LEFT)) e.consume();
+    });
     view.addEventFilter(DragEvent.DRAG_OVER, this::onDragOver);
     view.addEventFilter(DragEvent.DRAG_DROPPED, this::onDragDropped);
 
@@ -397,6 +402,19 @@ public final class NoteEditor extends StackPane {
   private void onKeyPressed(KeyEvent e) {
     host.onEditorKey(e);
     if (e.isConsumed()) return;
+    if (ready.get() && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown() && !e.isShiftDown()) {
+      String key = switch (e.getCode()) {
+        case UP -> "ArrowUp";
+        case DOWN -> "ArrowDown";
+        case ENTER -> "Enter";
+        case TAB -> "Tab";
+        default -> null;
+      };
+      if (key != null && Boolean.TRUE.equals(js("Skrib.suggestionKey(" + GSON.toJson(key) + ")"))) {
+        e.consume();
+        return;
+      }
+    }
     if (e.getCode() == KeyCode.V && e.isShortcutDown() && !e.isAltDown() && kind == Kind.HTML && !readOnly && pasteImage()) {
       e.consume();
     }

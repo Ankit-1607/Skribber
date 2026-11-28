@@ -1113,7 +1113,46 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       e.consume();
       closeTab(tab);
     });
+    tab.setContextMenu(tabCloseMenu(tab));
     return tab;
+  }
+
+  private ContextMenu tabCloseMenu(NoteTab tab) {
+    MenuItem close = new MenuItem("Close current Skrib");
+    close.setOnAction(e -> closeTab(tab));
+    MenuItem right = new MenuItem("Close Skribs to the right");
+    right.setOnAction(e -> closeTabsAround(tab, false, true));
+    MenuItem left = new MenuItem("Close Skribs to the left");
+    left.setOnAction(e -> closeTabsAround(tab, true, false));
+    MenuItem others = new MenuItem("Close all Skribs but this");
+    others.setOnAction(e -> closeTabsAround(tab, true, true));
+    Menu multiple = new Menu("Close multiple Skribs", null, right, left, others);
+    MenuItem all = new MenuItem("Close all Skribs");
+    all.setOnAction(e -> closeTabs(openNoteTabs(), "Close all Skribs"));
+    ContextMenu menu = new ContextMenu(close, multiple, new SeparatorMenuItem(), all);
+    menu.setOnShowing(e -> {
+      int index = tabs.getTabs().indexOf(tab);
+      int size = tabs.getTabs().size();
+      left.setDisable(index <= 0);
+      right.setDisable(index < 0 || index == size - 1);
+      others.setDisable(size <= 1);
+      multiple.setDisable(size <= 1);
+    });
+    return menu;
+  }
+
+  private List<NoteTab> openNoteTabs() {
+    return tabs.getTabs().stream().map(t -> (NoteTab) t).toList();
+  }
+
+  private void closeTabsAround(NoteTab anchor, boolean left, boolean right) {
+    List<NoteTab> open = openNoteTabs();
+    int index = open.indexOf(anchor);
+    if (index < 0) return;
+    List<NoteTab> closing = new ArrayList<>();
+    if (left) closing.addAll(open.subList(0, index));
+    if (right) closing.addAll(open.subList(index + 1, open.size()));
+    closeTabs(closing, "Close multiple Skribs");
   }
 
   private skrib.editor.EditorHost editorHost(Workspace.Vault v, java.util.function.Supplier<NoteTab> tab) {
@@ -1586,11 +1625,31 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     tabs.getSelectionModel().select(Math.floorMod(i + d, n));
   }
 
-  /** Close a tab, resolving unsaved changes first. Returns false if cancelled. */
+  /** Request closure, resolving unsaved changes first. Returns false if cancelled. */
   public boolean closeTab(NoteTab t) {
-    if (t == null) return true;
-    if (!resolveUnsaved(List.of(t), "Close \"" + t.title() + "\"")) return false;
-    removeTab(t);
+    return t == null || closeTabs(List.of(t), "Close \"" + t.title() + "\"");
+  }
+
+  private boolean closeTabs(List<NoteTab> closing, String what) {
+    List<NoteTab> dirty = closing.stream().filter(NoteTab::isDirty).toList();
+    Runnable remove = () -> closing.stream().filter(tabs.getTabs()::contains).forEach(this::removeTab);
+    if (dirty.isEmpty()) {
+      remove.run();
+      return true;
+    }
+    Optional<ButtonType> choice = settings().autosave ? Optional.of(Dialogs.SAVE) : askUnsaved(dirty, what);
+    if (choice.isEmpty()) return false;
+    if (choice.get() == Dialogs.DISCARD) {
+      remove.run();
+    } else {
+      List<CompletableFuture<Boolean>> saves = dirty.stream().map(t -> saveTab(t, !settings().autosave)).toList();
+      CompletableFuture.allOf(saves.toArray(CompletableFuture<?>[]::new)).thenRun(() -> {
+        if (saves.stream().anyMatch(save -> !save.join())) return;
+        if (closing.stream().anyMatch(t -> tabs.getTabs().contains(t) && t.isDirty())) {
+          flash("A Skrib changed while saving. Close it again when ready.");
+        } else remove.run();
+      });
+    }
     return true;
   }
 
@@ -1614,9 +1673,15 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       dirty.forEach(t -> saveTab(t, false));
       return true;
     }
-    Optional<ButtonType> c;
+    Optional<ButtonType> c = askUnsaved(dirty, what);
+    if (c.isEmpty()) return false;
+    if (c.get() == Dialogs.SAVE) dirty.forEach(t -> saveTab(t, true));
+    return true;
+  }
+
+  private Optional<ButtonType> askUnsaved(List<NoteTab> dirty, String what) {
     if (dirty.size() == 1) {
-      c = Dialogs.unsavedChanges(stage, dirty.get(0).vault().name() + " › " + dirty.get(0).title());
+      return Dialogs.unsavedChanges(stage, dirty.get(0).vault().name() + " › " + dirty.get(0).title());
     } else {
       StringBuilder sb = new StringBuilder(what + ": " + dirty.size() + " notes have unsaved changes:\n");
       dirty.stream().limit(12).forEach(t -> sb.append("\n • ").append(t.vault().name()).append(" › ").append(t.title()));
@@ -1627,11 +1692,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       a.initOwner(stage);
       a.setTitle("Unsaved changes");
       a.setHeaderText(null);
-      c = a.showAndWait().filter(b -> b != ButtonType.CANCEL).map(b -> b == saveAll ? Dialogs.SAVE : Dialogs.DISCARD);
+      return a.showAndWait().filter(b -> b != ButtonType.CANCEL).map(b -> b == saveAll ? Dialogs.SAVE : Dialogs.DISCARD);
     }
-    if (c.isEmpty()) return false;
-    if (c.get() == Dialogs.SAVE) dirty.forEach(t -> saveTab(t, true));
-    return true;
   }
 
   private boolean anyDirty() {

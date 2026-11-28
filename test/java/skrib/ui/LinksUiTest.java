@@ -198,10 +198,10 @@ class LinksUiTest {
   }
 
   @Test
-  void autocompleteOpensDestinationAndLinkDialogEditsLabelWithoutReplacingSourceBuffer() throws Exception {
+  void autocompleteStaysInSourceAndLinkDialogEditsLabelWithoutReplacingSourceBuffer() throws Exception {
     Path vault = Files.createDirectories(tmp.resolve("Vault"));
     Path source = Files.writeString(vault.resolve("Source.txt"), "draft ");
-    Path target = Files.writeString(vault.resolve("Target.txt"), "destination");
+    Files.writeString(vault.resolve("Target.txt"), "destination");
     h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(vault)
         + "'}],'openVaults':['" + SkribHarness.path(vault) + "'],'activeVault':'" + SkribHarness.path(vault) + "'}"));
     waitFor(15, () -> h.window().linksForTest().index().size() == 2);
@@ -209,10 +209,9 @@ class LinksUiTest {
     js("Skrib.focus(); document.querySelector('#text').setSelectionRange(6,6); document.execCommand('insertText',false,'[[Tar')");
     waitFor(10, () -> Boolean.TRUE.equals(js("Skrib.hasSuggest()")));
     js("document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
-    waitFor(15, () -> current().file().equals(target));
-    open(source);
+    waitFor(10, () -> current().editor().getContent().equals("draft [[Target]]"));
+    assertEquals(source, onFx(() -> current().file()));
     assertTrue(onFx(() -> current().isDirty()));
-    assertEquals("draft [[Target]]", onFx(() -> current().editor().getContent()));
     js("document.querySelector('#text').setSelectionRange(10,10)");
     Platform.runLater(() -> h.window().actionsForTest().run("edit.link", ActionRegistry.Source.MENU));
     waitFor(10, () -> dialog() != null && dialog().lookup("#noteLinkDisplay") != null);

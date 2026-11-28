@@ -116,7 +116,7 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     String out = serialize();
     assertTrue(out.contains("x [[Alphabet]]"), out);
     assertFalse(out.contains("skrib"), out);
-    waitFor(5, () -> host.internal.equals(java.util.List.of("Alphabet")));
+    assertTrue(onFx(() -> host.internal.isEmpty()), "Enter inserts without opening the note");
   }
 
   @Test
@@ -142,7 +142,6 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     assertTrue((Boolean) js("(() => {const s=document.querySelector('#suggest'), a=s.querySelector('.active');"
         + "return a.textContent==='Alpha 10' && s.scrollTop>0 && a.getBoundingClientRect().bottom<=s.getBoundingClientRect().bottom;})()"));
     js("document.querySelector('#text').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
-    waitFor(5, () -> host.internal.equals(java.util.List.of("Alpha 10|Shown")));
     assertEquals("prefix [[Alpha 10|Shown]]", serialize());
     waitFor(5, () -> Boolean.TRUE.equals(ed.js("!!document.querySelector('.skrib-link')")));
   }
@@ -173,6 +172,148 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
       waitFor(5, () -> host.internal.size() == opens + 1);
       assertEquals("Target|Shown", host.internal.get(opens));
     }
+  }
+
+  @Test
+  void closingLineLinkShowsOnlyBlueLabelAndClickRestoresRawSyntax() throws Exception {
+    String raw = "[[|line=2|New Skrib2|label=line test]]";
+    for (NoteEditor.Kind kind : NoteEditor.Kind.values()) {
+      load("", kind);
+      type("Giant bioluminescent " + raw.substring(0, raw.length() - 2));
+      assertFalse(Boolean.TRUE.equals(js("!!document.querySelector('.skrib-compact-label')")));
+      type("]]");
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("!!document.querySelector('.skrib-compact-label')")));
+      type(" orchids opened their petals");
+      String snapshot = serialize();
+      long version = onFx(() -> ed.version());
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("!document.querySelector('#skrib-preview').hidden")));
+      assertEquals("Giant bioluminescent line test orchids opened their petals",
+          js("document.querySelector('#skrib-preview').innerText.replace(/\\u200b/g,'').trim()"));
+      assertTrue(Boolean.TRUE.equals(js("(() => {const s=getComputedStyle(document.querySelector('.skrib-compact-label'));"
+          + "return s.color==='rgb(10, 88, 202)' && s.textDecorationLine==='underline'})()")));
+      new FxRobot().clickOn(screenPointOf(".skrib-link-label"));
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("document.querySelector('#skrib-preview').hidden")));
+      assertTrue(snapshot.contains(raw));
+      assertEquals(snapshot, serialize());
+      assertEquals(version, onFx(() -> ed.version()));
+      assertTrue(host.internal.isEmpty());
+      load(kind == NoteEditor.Kind.TEXT ? raw : "<p>" + raw + "</p>", kind);
+      runFx(() -> {
+        ed.focusEditor();
+        ed.js(kind == NoteEditor.Kind.TEXT ? "document.querySelector('#text').setSelectionRange(0,0)"
+            : "getSelection().collapse(document.querySelector('#doc p').firstChild,0)");
+      });
+      waitFor(5, () -> "line test".equals(ed.js(
+          "document.querySelector('#skrib-preview').innerText.replace(/\\u200b/g,'').trim()")));
+    }
+  }
+
+  @Test
+  void lineLinkSuggestionsRespondToJavaFxArrowsAndKeepLineAndLabel() throws Exception {
+    host.titles = java.util.stream.IntStream.range(0, 12).mapToObj(i -> "Alpha " + i).toList();
+    for (NoteEditor.Kind kind : NoteEditor.Kind.values()) {
+      load(kind == NoteEditor.Kind.TEXT ? "|Shown]]" : "<p>|Shown]]</p>", kind);
+      runFx(() -> {
+        ed.focusEditor();
+        ed.js(kind == NoteEditor.Kind.TEXT ? "document.querySelector('#text').setSelectionRange(0,0)"
+            : "getSelection().collapse(document.querySelector('#doc p').firstChild,0)");
+      });
+      type("[[|line=2");
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("Skrib.hasSuggest()")));
+      assertEquals("", host.queries.get(host.queries.size() - 1));
+      type("|Al");
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("Skrib.hasSuggest()")));
+      assertEquals("Al", host.queries.get(host.queries.size() - 1));
+      runFx(() -> {
+        for (int i = 0; i < 10; i++) fireEditorKey(KeyCode.DOWN);
+      });
+      assertTrue(Boolean.TRUE.equals(js("(() => {const s=document.querySelector('#suggest'), a=s.querySelector('.active');"
+          + "return a.textContent==='Alpha 10' && s.scrollTop>0 && a.getBoundingClientRect().bottom<=s.getBoundingClientRect().bottom;})()")));
+      runFx(() -> { fireEditorKey(KeyCode.UP); fireEditorKey(KeyCode.ENTER); });
+      assertTrue(serialize().contains("[[|line=2|Alpha 9|Shown]]"));
+      assertTrue(onFx(() -> host.internal.isEmpty()), "completing a line link stays in the source note");
+    }
+  }
+
+  @Test
+  void gutterUsesTheSameLogicalLinesAsNavigationAndScrollsWithTheNote() throws Exception {
+    String wrapped = "many words ".repeat(600);
+    String numbers = "Array.from(document.querySelectorAll('.skrib-line-number'), n => n.textContent).join(',')";
+    for (NoteEditor.Kind kind : NoteEditor.Kind.values()) {
+      load(kind == NoteEditor.Kind.TEXT ? wrapped + "\n\nLast"
+          : "<p>" + wrapped + "</p><p><br></p><p>Last</p>", kind);
+      waitFor(5, () -> "1".equals(ed.js(numbers)));
+      String snapshot = serialize();
+      assertTrue(onFx(() -> ed.reveal("line", "2")));
+      waitFor(5, () -> Boolean.TRUE.equals(ed.js("""
+          (() => {
+            const [blank, last] = [...document.querySelectorAll('.skrib-line-number')]
+              .map(n => n.getBoundingClientRect());
+            const mark = document.querySelector('.skrib-reveal')?.getBoundingClientRect();
+            return mark && blank && last && blank.top > 0 && last.bottom <= innerHeight
+              && blank.right < mark.left && Math.abs(blank.top - mark.top) <= 1;
+          })()
+          """)));
+      assertEquals("2,3", js(numbers));
+      assertEquals(snapshot, serialize());
+      assertFalse(onFx(() -> ed.dirtyProperty().get()));
+      runFx(() -> {
+        ed.focusEditor();
+        ed.js(kind == NoteEditor.Kind.TEXT
+            ? "const t = document.querySelector('#text'); t.setSelectionRange(t.value.length, t.value.length)"
+            : "const end = document.querySelector('#doc p:last-child').firstChild; getSelection().collapse(end,end.length)");
+      });
+      type("\nAnother line");
+      assertTrue(onFx(() -> ed.reveal("line", "4")));
+      waitFor(5, () -> "4".equals(ed.js("document.querySelector('.skrib-line-number:last-child')?.textContent")));
+    }
+  }
+
+  @Test
+  void largeTextNotePaintsOnlyVisibleNumbersAndKeepsLineLinkLabelsInteractive() throws Exception {
+    String row = "Installer output ".repeat(5) + "\n";
+    int last = 58_468;
+    String label = "[[|line=2|Target|label=line test]]";
+    load("", NoteEditor.Kind.TEXT);
+    js("""
+        window.rangeMeasurements = 0;
+        const getRects = Range.prototype.getClientRects;
+        Range.prototype.getClientRects = function () {
+          window.rangeMeasurements++;
+          return getRects.call(this);
+        };
+        """);
+    load(row.repeat(last - 1) + label, NoteEditor.Kind.TEXT);
+    waitFor(10, () -> Boolean.TRUE.equals(ed.js("""
+        (() => {
+          const numbers = document.querySelectorAll('.skrib-line-number');
+          return numbers.length > 1 && numbers.length < 100 && numbers[0].textContent === '1';
+        })()
+        """)));
+    assertTrue(onFx(() -> ed.reveal("line", Integer.toString(last))));
+    waitFor(10, () -> Boolean.TRUE.equals(ed.js("""
+        (() => {
+          const numbers = document.querySelectorAll('.skrib-line-number');
+          const label = document.querySelector('.skrib-compact-label');
+          const rect = label?.getBoundingClientRect();
+          return numbers.length > 0 && numbers.length < 100 && numbers[numbers.length - 1].textContent === '58468'
+            && label?.textContent === 'line test' && rect.top > 0 && rect.bottom < innerHeight;
+        })()
+        """)));
+    dispatchClick(".skrib-link-label", false, "r.left+r.width/2");
+    waitFor(5, () -> Boolean.TRUE.equals(ed.js("document.querySelector('#skrib-preview').hidden")));
+    assertFalse(onFx(() -> ed.dirtyProperty().get()));
+    runFx(() -> stage.setWidth(700));
+    waitFor(5, () -> Boolean.TRUE.equals(ed.js("document.querySelectorAll('.skrib-line-number').length > 0")));
+    load("another file", NoteEditor.Kind.TEXT);
+    waitFor(5, () -> "1".equals(ed.js("document.querySelector('.skrib-line-number')?.textContent")));
+    assertTrue(((Number) js("rangeMeasurements")).intValue() < 1_000,
+        "opening, scrolling, clicking and resizing must not measure all 58,468 lines");
+  }
+
+  private void fireEditorKey(KeyCode code) {
+    javafx.event.Event.fireEvent(ed.webView(), new javafx.scene.input.KeyEvent(
+        javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
   }
 
   @Test
@@ -344,10 +485,18 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
 
   @Test
   void darkThemeAndEmojiRenderingEvidence() throws Exception {
+    String emoji = "😀🍎👩🏽‍💻🇮🇳";
+    load(emoji, NoteEditor.Kind.TEXT);
+    waitFor(5, () -> ((Number) ed.js("document.querySelectorAll('.skrib-emoji.loaded img').length")).intValue() == 4);
+    assertEquals(emoji, serialize());
+    assertFalse(onFx(() -> ed.dirtyProperty().get()));
     load("<h1>Skrib editor</h1><p>Some <b>bold</b>, <i>italic</i>, <code>code</code> and [[Alpha]].</p>"
         + "<ul class=\"checklist\"><li data-checked=\"true\">done</li><li data-checked=\"false\">todo</li></ul>"
         + "<blockquote>quote</blockquote><table><tr><th>h</th></tr><tr><td>c</td></tr></table>"
-        + "<p style=\"font-size:56px\" id=\"emoji\">😀🍎</p><p dir=\"auto\">مرحبا بالعالم</p>", NoteEditor.Kind.HTML);
+        + "<p style=\"font-size:56px\" id=\"emoji\">" + emoji + "</p><p dir=\"auto\">مرحبا بالعالم</p>", NoteEditor.Kind.HTML);
+    waitFor(5, () -> ((Number) ed.js("document.querySelectorAll('.skrib-emoji.loaded img').length")).intValue() == 4);
+    assertTrue(serialize().contains(emoji));
+    assertFalse(serialize().contains("skrib-emoji"));
     Path shots = Paths.get(System.getProperty("skrib.uiShots", "target/ui-shots"));
     Files.createDirectories(shots);
     var light = onFx(() -> ed.snapshot(null, null));
@@ -376,6 +525,6 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     String verdict = "EMOJI_RENDERING colourful_pixels=" + colourful + " dark_pixels=" + dark2;
     System.out.println(verdict);
     Files.writeString(shots.resolve("emoji-rendering.txt"), verdict + System.lineSeparator());
-    assertTrue(colourful + dark2 > 0, "emoji glyphs drew something");
+    assertTrue(colourful > 100, "emoji should render in colour, not as monochrome or missing glyphs");
   }
 }
