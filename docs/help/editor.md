@@ -7,8 +7,26 @@ The formatting bar above each note offers bold, italic, underline, strike-throug
 horizontal rule, links, undo/redo, clear formatting and images. The usual shortcuts work:
 `Ctrl+B`, `Ctrl+I`, `Ctrl+U`, `Ctrl+Z`, `Ctrl+Y`.
 
+In HTML notes, select text to change its **Font**, **Size**, **Text** color, or **Highlight**
+color. **Style** changes the current paragraph to a title, heading, quote, or code block.
+**Layout** includes alignment, indentation, superscript, subscript, and line spacing for the
+current paragraph, heading, or quote.
+
+**Style**, **Font**, and **Size** follow the caret and mark the active options in their menus.
+If you select text with different styles, fonts, or sizes, the affected menus show **Mixed**.
+
+**Page** sets the background color of the whole note. The color is saved with the note.
+To remove it, choose **Layout > Reset page color** rather than using text undo.
+
+Use **Table** to insert a table. Place the caret in a cell to add or delete a row or column.
+Row and column editing requires a rectangular table without merged cells. Use **Delete table**
+to remove the whole table, including its last row or column.
+
+Choose **Focus** to hide the formatting tools, and **Exit focus** to show them again. Find
+remains available, and switching focus mode does not change the note.
+
 Notes are saved as HTML (`.html`) or plain text (`.txt`). Plain-text notes stay plain text: Skrib
-does not convert them.
+does not convert them or show rich formatting tools for them.
 
 Unicode text, including accented letters, non-Latin scripts and emoji, is saved exactly as you
 type it (UTF-8). Supported emoji appear in color without an internet connection. Emoji not in

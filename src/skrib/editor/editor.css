@@ -61,6 +61,7 @@ body {
   white-space: pre-wrap;
 }
 .text[hidden], .doc[hidden] { display: none; }
+.doc { color: var(--skrib-page-ink, var(--fg)); }
 /* per-block direction detection (RTL paragraphs) without changing the saved markup */
 .doc p, .doc div, .doc li, .doc h1, .doc h2, .doc h3, .doc h4, .doc h5, .doc h6, .doc blockquote, .doc td, .doc th {
   unicode-bidi: plaintext;

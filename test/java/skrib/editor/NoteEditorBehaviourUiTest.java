@@ -12,9 +12,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import javafx.embed.swing.SwingFXUtils;
+import javafx.event.ActionEvent;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
+import javafx.scene.control.Button;
+import javafx.scene.control.ColorPicker;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.RadioMenuItem;
 import javafx.scene.input.KeyCode;
+import javafx.scene.paint.Color;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -23,6 +29,27 @@ import org.testfx.api.FxRobot;
 /** Interaction: links, checklists, tables, undo, find/replace, images, layout, dirty state. */
 @Tag("ui")
 class NoteEditorBehaviourUiTest extends EditorFixture {
+
+  private void chooseFormat(String menu, String item) {
+    runFx(() -> ((MenuButton) ed.lookup("#editor-" + menu)).getItems().stream()
+        .filter(option -> option.getText().equals(item)).findFirst().orElseThrow().fire());
+  }
+
+  private boolean showsFormat(String menu, String value, boolean selected) {
+    MenuButton button = (MenuButton) ed.lookup("#editor-" + menu);
+    String caption = button.getText();
+    return caption.endsWith(": " + value) && button.getItems().stream()
+        .filter(item -> ((RadioMenuItem) item).isSelected())
+        .map(item -> item.getText()).toList().equals(selected ? java.util.List.of(value) : java.util.List.of());
+  }
+
+  private void chooseColor(String control, Color color) {
+    runFx(() -> {
+      ColorPicker picker = (ColorPicker) ed.lookup("#editor-" + control);
+      picker.setValue(color);
+      picker.fireEvent(new ActionEvent());
+    });
+  }
 
   private Point2D screenPointOf(String selector) {
     return onFx(() -> {
@@ -342,6 +369,152 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
     assertTrue(out.contains("<ul class=\"checklist\"><li data-checked=\"true\">buy milk</li></ul>"), out);
     dispatchClick("#doc ul.checklist > li", false, "r.left+4");
     waitFor(5, () -> serialize().contains("data-checked=\"false\""));
+  }
+
+  @Test
+  void formatMenusFollowCaretAndShowMixedFormattingWithoutChangingTheNote() throws Exception {
+    String html = """
+        <h1 id="title"><font face="Georgia" size="5">Styled title</font></h1>
+        <p id="body"><span style="font-family: Verdana; font-size: 19px;">Body text</span></p>
+        """;
+    load(html, NoteEditor.Kind.HTML);
+    runFx(() -> ed.focusEditor());
+    js("getSelection().collapse(document.querySelector('#title font').firstChild, 4)");
+    waitFor(5, () -> showsFormat("style", "Title (Heading 1)", true) && showsFormat("font", "Georgia", true)
+        && showsFormat("size", "Large", true));
+    js("getSelection().collapse(document.querySelector('#body span').firstChild, 4)");
+    waitFor(5, () -> showsFormat("style", "Body", true) && showsFormat("font", "Verdana", true)
+        && showsFormat("size", "19px", false));
+    js("""
+        getSelection().setBaseAndExtent(document.querySelector('#title font').firstChild, 4,
+          document.querySelector('#body span').firstChild, 4)
+        """);
+    waitFor(5, () -> showsFormat("style", "Mixed", false) && showsFormat("font", "Mixed", false)
+        && showsFormat("size", "Mixed", false));
+    assertFalse(onFx(() -> ed.dirtyProperty().get()));
+    assertEquals(html, onFx(() -> ed.getContent()));
+    load("<p>Another note</p>", NoteEditor.Kind.HTML);
+    js("getSelection().collapse(document.querySelector('#doc p').firstChild, 1)");
+    waitFor(5, () -> showsFormat("style", "Body", true) && showsFormat("size", "Normal", true));
+  }
+
+  @Test
+  void writingToolbarAppliesAndPersistsFontSizeColorsAndParagraphLayout() throws Exception {
+    load("<p id=\"sample\">before target after</p>", NoteEditor.Kind.HTML);
+    String selectTarget = """
+        (() => {
+          const walker = document.createTreeWalker(document.querySelector('#sample'), NodeFilter.SHOW_TEXT);
+          for (let n; (n = walker.nextNode());) {
+            const start = n.nodeValue.indexOf('target');
+            if (start >= 0) { getSelection().setBaseAndExtent(n, start, n, start + 6); break; }
+          }
+        })()
+        """;
+    runFx(() -> ed.focusEditor());
+    js(selectTarget);
+    FxRobot robot = new FxRobot();
+    robot.clickOn("#editor-font").clickOn("Georgia");
+    chooseFormat("size", "Largest");
+    waitFor(5, () -> showsFormat("font", "Georgia", true) && showsFormat("size", "Largest", true));
+    robot.clickOn("#editor-text-color");
+    assertTrue(onFx(() -> ((ColorPicker) ed.lookup("#editor-text-color")).isShowing()));
+    chooseColor("text-color", Color.CRIMSON);
+    runFx(() -> ((ColorPicker) ed.lookup("#editor-text-color")).hide());
+    chooseColor("highlight-color", Color.GOLD);
+    chooseFormat("layout", "Align center");
+    chooseFormat("layout", "Double spacing");
+    assertEquals("2", js("document.querySelector('#sample').style.lineHeight"));
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals("", js("document.querySelector('#sample').style.lineHeight"));
+    runFx(() -> ed.command(EditorCommand.REDO));
+    chooseColor("page-color", Color.NAVY);
+    String snapshot = serialize();
+    assertTrue(snapshot.contains("before") && snapshot.contains("target") && snapshot.contains("after"), snapshot);
+    assertTrue(onFx(() -> ed.dirtyProperty().get()));
+    load(snapshot, NoteEditor.Kind.HTML);
+    assertTrue(Boolean.TRUE.equals(js("""
+        (() => {
+          const p = document.querySelector('#sample');
+          const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+          let n;
+          while ((n = walker.nextNode()) && n.nodeValue.trim() !== 'target') {}
+          const style = getComputedStyle(n.parentElement);
+          let background = n.parentElement;
+          while (background !== p && getComputedStyle(background).backgroundColor === 'rgba(0, 0, 0, 0)') {
+            background = background.parentElement;
+          }
+          return style.fontFamily.includes('Georgia') && parseFloat(style.fontSize) > parseFloat(getComputedStyle(p).fontSize)
+            && style.color === 'rgb(220, 20, 60)' && getComputedStyle(background).backgroundColor === 'rgb(255, 215, 0)'
+            && getComputedStyle(p).textAlign.includes('center') && p.style.lineHeight === '2'
+            && getComputedStyle(document.querySelector('#doc')).backgroundColor === 'rgb(0, 0, 128)';
+        })()
+        """)), snapshot);
+    chooseFormat("layout", "Reset page color");
+    assertEquals("rgba(0, 0, 0, 0)", js("getComputedStyle(document.querySelector('#doc')).backgroundColor"));
+  }
+
+  @Test
+  void pageColorPreservesImportedBodyAttributesAndOtherStyles() throws Exception {
+    load("""
+        <!doctype html><html lang="en"><head><title>Original</title></head>
+        <body id="original" style="color: green; background-color: white; margin: 12px;"><p>draft</p></body></html>
+        """, NoteEditor.Kind.HTML);
+    chooseColor("page-color", Color.NAVY);
+    assertEquals("rgb(0, 128, 0)", js("getComputedStyle(document.querySelector('#doc')).color"));
+    chooseFormat("layout", "Reset page color");
+    assertTrue(Boolean.TRUE.equals(js("""
+        (content => {
+          const parsed = new DOMParser().parseFromString(content, 'text/html');
+          return parsed.doctype.name === 'html' && parsed.documentElement.lang === 'en'
+            && parsed.title === 'Original' && parsed.body.id === 'original'
+            && parsed.body.style.color === 'green' && parsed.body.style.margin === '12px'
+            && !parsed.body.style.backgroundColor;
+        })(%s)
+        """.formatted(GSON.toJson(serialize())))));
+  }
+
+  @Test
+  void tableToolbarEditsCellsAndSupportsUndoAndRedo() throws Exception {
+    load("<p>before</p><table><tbody><tr><td>A</td><td>B</td></tr></tbody></table><p>after</p>", NoteEditor.Kind.HTML);
+    runFx(() -> ed.focusEditor());
+    js("getSelection().collapse(document.querySelector('#doc td').firstChild,0)");
+    chooseFormat("table", "Add column right");
+    assertEquals(3, ((Number) js("document.querySelector('#doc table').rows[0].cells.length")).intValue());
+    chooseFormat("table", "Add row below");
+    assertEquals(2, ((Number) js("document.querySelector('#doc table').rows.length")).intValue());
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals(1, ((Number) js("document.querySelector('#doc table').rows.length")).intValue());
+    runFx(() -> ed.command(EditorCommand.REDO));
+    assertEquals(2, ((Number) js("document.querySelector('#doc table').rows.length")).intValue());
+    js("getSelection().collapse(document.querySelector('#doc table').rows[1].cells[1],0)");
+    chooseFormat("table", "Delete row");
+    chooseFormat("table", "Delete column");
+    assertEquals("A,B", js("[...document.querySelectorAll('#doc td')].map(c => c.textContent).join(',')"));
+    chooseFormat("table", "Delete table");
+    assertFalse((Boolean) js("!!document.querySelector('#doc table')"));
+    assertTrue(serialize().contains("before") && serialize().contains("after"));
+  }
+
+  @Test
+  void focusModeChangesOnlyTheViewAndTxtDoesNotExposeRichFormatting() throws Exception {
+    load("<p>draft</p>", NoteEditor.Kind.HTML);
+    String snapshot = serialize();
+    runFx(() -> ((Button) ed.lookup("#editor-focus-mode")).fire());
+    assertFalse(onFx(() -> ed.lookup("#editor-formatting").isManaged()));
+    assertFalse(onFx(() -> ed.dirtyProperty().get()));
+    new FxRobot().clickOn("Find");
+    assertTrue(onFx(() -> ed.findField().isVisible() && ed.findField().getParent().isVisible()));
+    type(" edit");
+    assertTrue(serialize().contains("edit"));
+    runFx(() -> ((Button) ed.lookup("#editor-focus-mode")).fire());
+    assertTrue(onFx(() -> ed.lookup("#editor-formatting").isManaged()));
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals(snapshot, serialize());
+    load("plain", NoteEditor.Kind.TEXT);
+    assertFalse(onFx(() -> ed.lookup("#editor-formatting").isManaged()));
+    runFx(() -> ed.command(EditorCommand.PAGE_COLOR));
+    assertEquals("plain", serialize());
+    assertFalse(onFx(() -> ed.dirtyProperty().get()));
   }
 
   @Test

@@ -15,7 +15,7 @@ access. Notes keep their format: HTML notes stay HTML, text notes stay text. Not
 | IME composition | Weak | Good | Browser IME. Skrib suspends autocomplete during composition (tested with synthetic composition events) |
 | Emoji | Monochrome (Prism text) | Engine-dependent | Bundled color artwork, with native font fallback |
 | Images, tables, checklists, code, links | Custom work | Plugins | Custom (small JS), attachments managed by the host |
-| Undo/redo | Built in | Built in | Native WebKit undo stack (all edits use `execCommand`) |
+| Undo/redo | Built in | Built in | Native WebKit undo stack for text and formatting; page color has a separate reset |
 | Keyboard accessibility | Good | Good | Browser editing keys plus focusable toolbar buttons |
 | Large notes | Good | Good | Good (WebKit DOM). Find/replace scans text nodes in linear time |
 | Licensing / maintenance | BSD, active | MIT, needs a Node build toolchain | No new dependency; ~1,000 lines of JS/CSS (37 KB) owned by Skrib |
@@ -37,7 +37,8 @@ Saving rules:
   no edit has happened since loading (byte-exact round trip).
 - Edited HTML notes are re-serialised from the DOM. The `<html>`, `<head>` and `<body>`
   attributes, the head content and the doctype are kept. Fragment notes (no `<html>` tag) stay
-  fragments. Normalisation the browser applies:
+  fragments unless a page color is saved, in which case Skrib adds a document body to store it.
+  Normalisation the browser applies:
   attribute quoting (`"`), entity spelling (`&amp;` and so on), void elements (`<br>`), attribute
   order for restored resource attributes, and whitespace between tags. The text, elements and
   attributes themselves are preserved. A DOM-canonical comparison of a representative old
@@ -45,6 +46,21 @@ Saving rules:
   `oldHtmlEditorMarkupSurvivesSerialisationLosslessly`).
 - Text notes keep their dominant line ending (CRLF or LF). Mixed line endings are normalised to
   the dominant one when the note is edited. Tabs, trailing spaces and Unicode are preserved.
+
+### Writing toolbar
+
+- HTML notes have paragraph styles, font families, seven relative font sizes, text color,
+  text highlighting, alignment, indentation, superscript, and subscript. Place the caret in
+  a paragraph, heading, or quote to change that block's line spacing.
+- Style, Font, and Size display the formatting at the caret and mark matching menu options.
+  A selection that spans different formatting shows **Mixed** for the affected controls.
+- **Page** sets a saved background for the entire HTML note. Use **Layout > Reset page color**
+  to remove it; page color is separate from text undo.
+- **Table** inserts a table and adds or deletes rows and columns around the current cell.
+  Row and column editing requires a rectangular table without merged cells. Use **Delete table**
+  to remove the last row or column.
+- **Focus** hides formatting controls without changing the note, and keeps Find available.
+  TXT notes remain plain text and do not show rich formatting controls.
 
 ## 3. Links
 

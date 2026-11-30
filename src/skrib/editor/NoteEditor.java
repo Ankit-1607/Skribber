@@ -32,9 +32,14 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.RadioMenuItem;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.input.Clipboard;
@@ -43,11 +48,13 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.FileChooser;
@@ -89,7 +96,12 @@ public final class NoteEditor extends StackPane {
   private final TextField replaceField = new TextField();
   private final Label findCount = new Label();
   private final HBox replaceBox = new HBox(6);
-  private final HBox toolbar = new HBox(2);
+  private final FlowPane toolbar = new FlowPane(2, 4);
+  private final FlowPane formatting = new FlowPane(6, 4);
+  private final FormatMenu styleMenu = new FormatMenu("Style", 170);
+  private final FormatMenu fontMenu = new FormatMenu("Font", 128);
+  private final FormatMenu sizeMenu = new FormatMenu("Size", 128);
+  private final Button focusMode = new Button("Focus");
 
   private boolean pageLoaded;
   private String pageLocation; // the engine's own form of pageUrl, recorded on first successful load
@@ -102,6 +114,7 @@ public final class NoteEditor extends StackPane {
   private boolean activeContent;
   private boolean readOnly;
   private boolean dark;
+  private boolean focusedWriting;
   private long version;
   private long savedVersion;
   private Runnable onEnableEditingRequested;
@@ -155,7 +168,12 @@ public final class NoteEditor extends StackPane {
     buildToolbar();
     buildBanner();
     buildFindBar();
-    VBox top = new VBox(toolbar, bannerBox, findBar);
+    HBox viewTools = new HBox(4, button("Find", "Find and replace", () -> showFind(true)), focusMode);
+    viewTools.setAlignment(Pos.CENTER_RIGHT);
+    BorderPane toolbarRow = new BorderPane(toolbar, null, viewTools, null, null);
+    toolbarRow.getStyleClass().add("editor-toolbar");
+    toolbarRow.setPadding(new Insets(4, 6, 4, 6));
+    VBox top = new VBox(toolbarRow, formatting, bannerBox, findBar);
     BorderPane layout = new BorderPane(view);
     layout.setTop(top);
     getChildren().add(layout);
@@ -175,6 +193,9 @@ public final class NoteEditor extends StackPane {
     this.readOnly = false;
     dirty.set(false);
     ready.set(false);
+    styleMenu.update("");
+    fontMenu.update("");
+    sizeMenu.update("");
     setBanner("");
     hideFind();
     Runnable run = () -> {
@@ -194,7 +215,7 @@ public final class NoteEditor extends StackPane {
         readOnly = true;
         setBanner(ACTIVE_CONTENT_BANNER);
       }
-      toolbar.setDisable(kind == Kind.TEXT || readOnly);
+      updateToolbar();
       ready.set(true);
     };
     if (pageLoaded) run.run();
@@ -238,12 +259,17 @@ public final class NoteEditor extends StackPane {
   public ReadOnlyIntegerProperty wordCountProperty() { return words.getReadOnlyProperty(); }
 
   public void command(EditorCommand cmd) {
+    command(cmd, null);
+  }
+
+  private void command(EditorCommand cmd, String value) {
     if (!ready.get()) return;
     if (cmd == EditorCommand.LINK) {
       promptLink();
       return;
     }
-    js("Skrib.cmd(" + GSON.toJson(cmd.name()) + ")");
+    Object feedback = js("Skrib.cmd(" + GSON.toJson(cmd.name()) + "," + GSON.toJson(value) + ")");
+    if (feedback instanceof String message && !message.isBlank()) showError(message);
   }
 
   public void showFind(boolean replace) {
@@ -315,7 +341,7 @@ public final class NoteEditor extends StackPane {
     if (!activeContent || !readOnly) return;
     readOnly = false;
     js("Skrib.setEditable(true)");
-    toolbar.setDisable(kind == Kind.TEXT);
+    updateToolbar();
     setBanner("");
   }
 
@@ -360,6 +386,13 @@ public final class NoteEditor extends StackPane {
         dirty.set(version != savedVersion);
       }
       case "words" -> words.set(m.get("n").getAsInt());
+      case "format" -> {
+        if (kind == Kind.HTML) {
+          styleMenu.update(m.get("style").getAsString());
+          fontMenu.update(m.get("font").getAsString());
+          sizeMenu.update(m.get("size").getAsString());
+        }
+      }
       case "error" -> LOG.warning("editor script error: " + m.get("msg").getAsString() + " (line " + m.get("line").getAsInt() + ")");
       case "link" -> {
         String target = m.get("target").getAsString();
@@ -636,18 +669,13 @@ public final class NoteEditor extends StackPane {
 
   // ------------------------------------------------------------------ chrome
   private void buildToolbar() {
-    toolbar.getStyleClass().add("editor-toolbar");
-    toolbar.setPadding(new Insets(4, 6, 4, 6));
     toolbar.setAlignment(Pos.CENTER_LEFT);
     Object[][] buttons = {
         {"B", "Bold (Ctrl+B)", EditorCommand.BOLD}, {"I", "Italic (Ctrl+I)", EditorCommand.ITALIC},
         {"U", "Underline (Ctrl+U)", EditorCommand.UNDERLINE}, {"S", "Strikethrough", EditorCommand.STRIKE}, null,
-        {"H1", "Heading 1", EditorCommand.H1}, {"H2", "Heading 2", EditorCommand.H2}, {"H3", "Heading 3", EditorCommand.H3},
-        {"¶", "Paragraph", EditorCommand.PARAGRAPH}, null,
         {"•", "Bulleted list", EditorCommand.BULLET_LIST}, {"1.", "Numbered list", EditorCommand.NUMBERED_LIST},
-        {"☑", "Checklist", EditorCommand.CHECKLIST}, {"❝", "Quote", EditorCommand.QUOTE},
-        {"{ }", "Code block", EditorCommand.CODE_BLOCK}, {"`", "Inline code", EditorCommand.INLINE_CODE},
-        {"▦", "Insert table", EditorCommand.TABLE}, {"—", "Horizontal line", EditorCommand.HR}, null,
+        {"☑", "Checklist", EditorCommand.CHECKLIST}, {"`", "Inline code", EditorCommand.INLINE_CODE},
+        {"—", "Horizontal line", EditorCommand.HR}, null,
         {"Link", "Insert or edit link (Ctrl+K)", EditorCommand.LINK}, null,
         {"↶", "Undo (Ctrl+Z)", EditorCommand.UNDO}, {"↷", "Redo (Ctrl+Y)", EditorCommand.REDO},
         {"⌫", "Clear formatting", EditorCommand.CLEAR_FORMAT},
@@ -664,9 +692,145 @@ public final class NoteEditor extends StackPane {
       toolbar.getChildren().add(button((String) b[0], (String) b[1], () -> command(c)));
     }
     toolbar.getChildren().add(button("Image…", "Insert image from file", this::chooseImage));
-    Region grow = new Region();
-    HBox.setHgrow(grow, Priority.ALWAYS);
-    toolbar.getChildren().addAll(grow, button("Find", "Find and replace", () -> showFind(true)));
+    formatting.setId("editor-formatting");
+    formatting.getStyleClass().add("editor-toolbar");
+    formatting.setPadding(new Insets(0, 6, 4, 6));
+    styleMenu.add("Body", "body", EditorCommand.PARAGRAPH, null);
+    styleMenu.add("Title (Heading 1)", "h1", EditorCommand.H1, null);
+    styleMenu.add("Section (Heading 2)", "h2", EditorCommand.H2, null);
+    styleMenu.add("Subheading (Heading 3)", "h3", EditorCommand.H3, null);
+    styleMenu.add("Quote", "blockquote", EditorCommand.QUOTE, null);
+    styleMenu.add("Code block", "pre", EditorCommand.CODE_BLOCK, null);
+    fontMenu.add("Sans serif", "sans-serif", EditorCommand.FONT_FAMILY, "sans-serif");
+    fontMenu.add("Serif", "serif", EditorCommand.FONT_FAMILY, "serif");
+    fontMenu.add("Monospace", "monospace", EditorCommand.FONT_FAMILY, "monospace");
+    for (String font : List.of("Arial", "Georgia", "Verdana")) {
+      fontMenu.add(font, font, EditorCommand.FONT_FAMILY, font);
+    }
+    List<String> sizes = List.of("Very small", "Small", "Normal", "Medium", "Large", "Extra large", "Largest");
+    for (int i = 0; i < sizes.size(); i++) {
+      String size = Integer.toString(i + 1);
+      sizeMenu.add(sizes.get(i), size, EditorCommand.FONT_SIZE, size);
+    }
+    formatting.getChildren().addAll(styleMenu, fontMenu, sizeMenu,
+        colorControl("Text", EditorCommand.TEXT_COLOR, Color.BLACK),
+        colorControl("Highlight", EditorCommand.HIGHLIGHT_COLOR, Color.YELLOW),
+        colorControl("Page", EditorCommand.PAGE_COLOR, Color.WHITE),
+        menu("Layout", item("Align left", EditorCommand.ALIGN_LEFT), item("Align center", EditorCommand.ALIGN_CENTER),
+            item("Align right", EditorCommand.ALIGN_RIGHT), item("Justify", EditorCommand.JUSTIFY),
+            item("Increase indent", EditorCommand.INDENT), item("Decrease indent", EditorCommand.OUTDENT),
+            item("Single spacing", EditorCommand.LINE_SPACING, "1"), item("1.5 spacing", EditorCommand.LINE_SPACING, "1.5"),
+            item("Double spacing", EditorCommand.LINE_SPACING, "2"), item("Superscript", EditorCommand.SUPERSCRIPT),
+            item("Subscript", EditorCommand.SUBSCRIPT), item("Reset page color", EditorCommand.PAGE_COLOR, "")),
+        menu("Table", item("Insert table", EditorCommand.TABLE), item("Add row above", EditorCommand.TABLE_ROW_ABOVE),
+            item("Add row below", EditorCommand.TABLE_ROW_BELOW), item("Add column left", EditorCommand.TABLE_COLUMN_LEFT),
+            item("Add column right", EditorCommand.TABLE_COLUMN_RIGHT), item("Delete row", EditorCommand.TABLE_DELETE_ROW),
+            item("Delete column", EditorCommand.TABLE_DELETE_COLUMN), item("Delete table", EditorCommand.TABLE_DELETE)));
+    focusMode.setId("editor-focus-mode");
+    focusMode.getStyleClass().add("editor-button");
+    focusMode.setTooltip(new Tooltip("Toggle focus mode"));
+    focusMode.setOnAction(e -> {
+      focusedWriting = !focusedWriting;
+      updateToolbar();
+      focusEditor();
+    });
+    updateToolbar();
+  }
+
+  private MenuButton menu(String name, MenuItem... items) {
+    MenuButton menu = new MenuButton(name, null, items);
+    menu.getStyleClass().add("editor-button");
+    menu.setId("editor-" + name.toLowerCase(Locale.ROOT));
+    return menu;
+  }
+
+  private final class FormatMenu extends MenuButton {
+    private final String label;
+    private final ToggleGroup choices = new ToggleGroup();
+    private String current = "";
+
+    FormatMenu(String label, double width) {
+      super(label);
+      this.label = label;
+      setId("editor-" + label.toLowerCase(Locale.ROOT));
+      getStyleClass().add("editor-button");
+      setMinWidth(Region.USE_PREF_SIZE);
+      setPrefWidth(width);
+      setMaxWidth(Region.USE_PREF_SIZE);
+      setTooltip(new Tooltip(label));
+    }
+
+    void add(String name, String key, EditorCommand cmd, String value) {
+      RadioMenuItem choice = new RadioMenuItem(name);
+      choice.setUserData(key);
+      choice.setToggleGroup(choices);
+      choice.setOnAction(e -> {
+        update(current);
+        command(cmd, value);
+        focusEditor();
+      });
+      getItems().add(choice);
+    }
+
+    void update(String value) {
+      current = value;
+      RadioMenuItem match = null;
+      for (MenuItem item : getItems()) {
+        if (value.equalsIgnoreCase((String) item.getUserData())) {
+          match = (RadioMenuItem) item;
+          break;
+        }
+      }
+      choices.selectToggle(match);
+      String caption = value.isEmpty() ? label : label + ": " + (match == null ? value : match.getText());
+      if (!caption.equals(getText())) {
+        setText(caption);
+        getTooltip().setText(caption);
+      }
+    }
+  }
+
+  private MenuItem item(String name, EditorCommand cmd) {
+    return item(name, cmd, null);
+  }
+
+  private MenuItem item(String name, EditorCommand cmd, String value) {
+    MenuItem item = new MenuItem(name);
+    item.setOnAction(e -> {
+      command(cmd, value);
+      focusEditor();
+    });
+    return item;
+  }
+
+  private HBox colorControl(String label, EditorCommand cmd, Color initial) {
+    ColorPicker picker = new ColorPicker(initial);
+    picker.setId("editor-" + cmd.name().toLowerCase(Locale.ROOT).replace('_', '-'));
+    picker.setAccessibleText(label + " color");
+    picker.setTooltip(new Tooltip(label + " color"));
+    picker.setStyle("-fx-color-label-visible: false;");
+    picker.setOnAction(e -> {
+      Color color = picker.getValue();
+      if (color == null) return;
+      command(cmd, String.format(Locale.ROOT, "#%02x%02x%02x", Math.round(color.getRed() * 255),
+          Math.round(color.getGreen() * 255), Math.round(color.getBlue() * 255)));
+      focusEditor();
+    });
+    Label title = new Label(label);
+    title.setLabelFor(picker);
+    HBox group = new HBox(3, title, picker);
+    group.setAlignment(Pos.CENTER_LEFT);
+    return group;
+  }
+
+  private void updateToolbar() {
+    boolean showFormatting = !focusedWriting && kind == Kind.HTML;
+    for (FlowPane row : List.of(toolbar, formatting)) {
+      row.setVisible(showFormatting);
+      row.setManaged(showFormatting);
+      row.setDisable(readOnly);
+    }
+    focusMode.setText(focusedWriting ? "Exit focus" : "Focus");
   }
 
   private Button button(String text, String tip, Runnable action) {
@@ -791,7 +955,5 @@ public final class NoteEditor extends StackPane {
   TextField replaceField() { return replaceField; }
 
   Label findCountLabel() { return findCount; }
-
-  HBox toolbar() { return toolbar; }
 
 }
