@@ -78,7 +78,7 @@ Actions: `NEXT_NOTE`, `PREV_NOTE`, `ZOOM_IN`, `ZOOM_OUT`, `SCROLL_UP_STEP`, `SCR
 
 | Action | Keys | Action | Keys |
 |---|---|---|---|
-| Save | Ctrl+S | Zoom in / out / reset | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Save | Ctrl+S | Zoom focused area in / out / reset | Ctrl++ or Ctrl+= / Ctrl+- / Ctrl+0 |
 | New note | Ctrl+N | Show/hide notes list | **Ctrl+Shift+L** (was Ctrl+B in 1.x) |
 | Close note | Ctrl+W | Gestures on/off | Ctrl+Shift+G |
 | Search | Ctrl+F | Pause gestures | F8 |
@@ -88,6 +88,9 @@ Actions: `NEXT_NOTE`, `PREV_NOTE`, `ZOOM_IN`, `ZOOM_OUT`, `SCROLL_UP_STEP`, `SCR
 | Find & replace in note | Ctrl+H | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Open vault | Ctrl+Shift+O | Graph view | Ctrl+G |
 | Backlinks panel | Ctrl+Shift+B | | |
+
+Ctrl+mouse wheel also zooms the focused area. Editor zoom (`zoom`) and main-window zoom
+(`appZoom`, 75%–150%) are saved independently and can be changed explicitly from the View menu.
 
 Shortcuts added by an upgrade are assigned only if the key combination is free; a combination you
 already use for something else is left alone and the new action stays unassigned.

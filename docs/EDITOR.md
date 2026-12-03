@@ -54,9 +54,11 @@ Saving rules:
   a paragraph, heading, or quote to change that block's line spacing.
 - Style, Font, and Size display the formatting at the caret and mark matching menu options.
   A selection that spans different formatting shows **Mixed** for the affected controls.
+  **Size > Custom size...** applies an exact size of 1–200 pixels to selected text.
 - **Page** sets a saved background for the entire HTML note. Use **Layout > Reset page color**
   to remove it; page color is separate from text undo.
-- **Table** inserts a table and adds or deletes rows and columns around the current cell.
+- **Table** prompts for the initial rows (1–100, including the header) and columns (1–30).
+  It can also add or delete rows and columns around the current cell.
   Row and column editing requires a rectangular table without merged cells. Use **Delete table**
   to remove the last row or column.
 - **Focus** hides formatting controls without changing the note, and keeps Find available.
@@ -72,8 +74,8 @@ Saving rules:
 - **Open a link:** double-click, Ctrl+click, or Ctrl+Enter with the caret inside it. A plain click
   places the caret in editable notes. Use Edit › Insert or edit link… (or Ctrl+K) to edit the
   target and label. See [link syntax](LINKS.md) for heading and logical-line links.
-- Autocomplete also works while composing a line link: ↑/↓ choose, Enter, Tab, or a mouse click
-  inserts without leaving the note, and Esc closes.
+- Autocomplete also works while composing a line link: ↑/↓ choose; Enter, Tab, or a mouse click
+  completes the link without inserting a newline or leaving the note; Esc closes.
 - The left gutter shows the same logical line numbers used by line links. Blank lines count;
   soft wraps don't. On long notes, the gutter only draws numbers near the visible area.
 - A sidebar search result scrolls to the first case-insensitive content match in the live editor

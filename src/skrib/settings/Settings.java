@@ -65,6 +65,9 @@ public class Settings {
   public List<String> pinnedNotes = new ArrayList<>();
 
   // ---- view / accessibility
+  public static final double MIN_APP_ZOOM = 0.75;
+  public static final double MAX_APP_ZOOM = 1.5;
+  public double appZoom = 1.0;
   public double zoom = 1.0;
   public boolean reducedMotion = false;
   public boolean showNotesList = true;

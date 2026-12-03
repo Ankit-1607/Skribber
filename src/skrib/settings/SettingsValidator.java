@@ -33,15 +33,21 @@ public final class SettingsValidator {
     range(p, "workerMaxRestarts", s.workerMaxRestarts, 0, 20);
     range(p, "logRetentionDays", s.logRetentionDays, 0, 3650);
     if (s.zoom < 0.25 || s.zoom > 5.0) p.add("zoom must be between 0.25 and 5.0");
+    if (!validAppZoom(s.appZoom)) p.add("appZoom must be between " + Settings.MIN_APP_ZOOM + " and " + Settings.MAX_APP_ZOOM);
     if (!Set.of("NAME", "NAME_DESC", "MODIFIED").contains(s.sortMode)) p.add("sortMode must be NAME, NAME_DESC or MODIFIED");
     if (!Set.of("any", "left", "right").contains(s.preferredHand)) p.add("preferredHand must be any, left or right");
     if (!Set.of("kinematic", "temporal", "legacy_static").contains(s.recognizer)) p.add("recognizer must be kinematic, temporal or legacy_static");
     if (!"kinematic".equals(s.recognizer) && (s.recognizerModel == null || s.recognizerModel.isBlank())) {
       p.add("recognizer '" + s.recognizer + "' requires a model file");
     }
+
     p.addAll(validateProfiles(s.profiles, s.activeProfile));
     p.addAll(validateShortcuts(s.shortcuts));
     return p;
+  }
+
+  private static boolean validAppZoom(double zoom) {
+    return zoom >= Settings.MIN_APP_ZOOM && zoom <= Settings.MAX_APP_ZOOM;
   }
 
   public static List<String> validateProfiles(List<GestureProfile> profiles, String active) {
@@ -146,6 +152,7 @@ public final class SettingsValidator {
     if (s.workerMaxRestarts < 0 || s.workerMaxRestarts > 20) { s.workerMaxRestarts = d.workerMaxRestarts; fixes.add("workerMaxRestarts reset"); }
     if (s.logRetentionDays < 0 || s.logRetentionDays > 3650) { s.logRetentionDays = d.logRetentionDays; fixes.add("logRetentionDays reset"); }
     if (s.zoom < 0.25 || s.zoom > 5.0) { s.zoom = 1.0; fixes.add("zoom reset"); }
+    if (!validAppZoom(s.appZoom)) { s.appZoom = 1.0; fixes.add("appZoom reset"); }
     if (!Set.of("NAME", "NAME_DESC", "MODIFIED").contains(s.sortMode)) { s.sortMode = "NAME"; fixes.add("sortMode reset"); }
     if (!Set.of("any", "left", "right").contains(s.preferredHand)) { s.preferredHand = "any"; fixes.add("preferredHand reset"); }
     if (!Set.of("kinematic", "temporal", "legacy_static").contains(s.recognizer)
@@ -181,6 +188,9 @@ public final class SettingsValidator {
     // shortcuts: fill missing defaults, drop invalid/duplicate entries
     if (s.shortcuts == null) s.shortcuts = new java.util.LinkedHashMap<>();
     s.shortcuts.keySet().removeIf(k -> !Shortcuts.DEFAULTS.containsKey(k));
+    if (s.shortcuts.remove(Shortcuts.ZOOM_RESET, "Shortcut+Digit0")) {
+      fixes.add("legacy reset zoom shortcut replaced");
+    }
     // New commands (added in a later version) get their default only if that key combination is
     // still free, so a user's customised shortcuts are never reset by an upgrade.
     for (Map.Entry<String, String> def : Shortcuts.DEFAULTS.entrySet()) {

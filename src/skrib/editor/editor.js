@@ -47,7 +47,7 @@
     links: [], paintFrame: 0, reveal: null, revealPending: false, linkEdit: null,
     projection: null, mouse: null, keepCaretVisible: false,
     lines: null, plain: null, linkModel: null, emojis: null, htmlRows: null, gutterFrame: 0,
-    formatFrame: 0, formatKey: ''
+    formatFrame: 0, formatKey: '', formatBookmark: null
   };
 
   window.addEventListener('error', e => send({ t: 'error', msg: String(e.message), line: e.lineno || 0 }));
@@ -404,6 +404,7 @@
 
   function resetChrome() {
     state.formatKey = '';
+    state.formatBookmark = null;
     state.reveal = state.linkEdit = null;
     state.revealPending = false;
     state.composing = false;
@@ -1032,6 +1033,46 @@
     return document.execCommand('insertHTML', false, s);
   }
 
+  function rememberFormattingSelection(requireText) {
+    const sel = getSelection();
+    if (!state.editable || state.kind !== 'HTML' || !sel.rangeCount
+        || !doc.contains(sel.getRangeAt(0).commonAncestorContainer)
+        || (requireText && !sel.toString())) return false;
+    state.formatBookmark = sel.getRangeAt(0).cloneRange();
+    return true;
+  }
+
+  function restoreFormattingSelection() {
+    const range = state.formatBookmark;
+    state.formatBookmark = null;
+    if (!range || !doc.contains(range.commonAncestorContainer)) return false;
+    doc.focus();
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return true;
+  }
+
+  function customFontSize(value) {
+    if (!/^[0-9]{1,3}$/.test(value) || +value < 1 || +value > 200) return 'Choose a font size from 1 to 200 pixels.';
+    const sel = getSelection();
+    if (!sel.rangeCount || !sel.toString()) return 'Select the text you want to resize first.';
+    const range = sel.getRangeAt(0);
+    if (!doc.contains(range.commonAncestorContainer)) return 'Select text inside the note.';
+    const fragment = document.createElement('div');
+    fragment.appendChild(range.cloneContents());
+    const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+    const runs = [];
+    for (let node; (node = walker.nextNode());) runs.push(node);
+    for (const node of runs) {
+      const span = document.createElement('span');
+      span.style.fontSize = +value + 'px';
+      node.replaceWith(span);
+      span.appendChild(node);
+    }
+    return html(fragment.innerHTML) ? null : 'Could not change the selected text size.';
+  }
+
   function editorSelection(selector) {
     const sel = window.getSelection();
     if (!sel.rangeCount || !doc.contains(sel.anchorNode) || !doc.contains(sel.focusNode)) return null;
@@ -1172,11 +1213,21 @@
         break;
       }
       case 'TABLE': {
-        let t = '<table><thead><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr></thead><tbody>';
-        for (let r = 0; r < 2; r++) t += '<tr><td><br></td><td><br></td><td><br></td></tr>';
-        html(t + '</tbody></table><p><br></p>');
+        const dimensions = /^([0-9]{1,3})x([0-9]{1,2})$/.exec(value);
+        const rows = Number(dimensions?.[1]), columns = Number(dimensions?.[2]);
+        if (!(rows >= 1 && rows <= 100 && columns >= 1 && columns <= 30)) {
+          message = 'Choose 1 to 100 rows and 1 to 30 columns.';
+          break;
+        }
+        let t = '<table><thead><tr>';
+        for (let c = 1; c <= columns; c++) t += '<th>Column ' + c + '</th>';
+        t += '</tr></thead><tbody>' + ('<tr>' + '<td><br></td>'.repeat(columns) + '</tr>').repeat(rows - 1);
+        if (!html(t + '</tbody></table><p><br></p>')) message = 'Could not insert the table.';
         break;
       }
+      case 'CUSTOM_FONT_SIZE':
+        message = customFontSize(value);
+        break;
       case 'LINE_SPACING':
         message = lineSpacing(value);
         break;
@@ -1791,6 +1842,7 @@
 
   window.Skrib = {
     loadHtml, loadText, serialize, cmd, createLink, insertInternalLink, insertImage, suggestions, reveal, beginLinkEdit, finishLinkEdit,
+    rememberFormattingSelection, restoreFormattingSelection,
     find, replace, replaceAll, focus: focusEditor, words, setEditable: on => setEditable(!!on),
     setDark: on => document.documentElement.classList.toggle('dark', !!on),
     scrollBy: px => window.scrollBy(0, px),

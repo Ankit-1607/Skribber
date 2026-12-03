@@ -11,16 +11,22 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import javafx.application.Platform;
 import javafx.embed.swing.SwingFXUtils;
 import javafx.event.ActionEvent;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ColorPicker;
+import javafx.scene.control.DialogPane;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.paint.Color;
+import javafx.stage.Window;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -31,16 +37,27 @@ import org.testfx.api.FxRobot;
 class NoteEditorBehaviourUiTest extends EditorFixture {
 
   private void chooseFormat(String menu, String item) {
-    runFx(() -> ((MenuButton) ed.lookup("#editor-" + menu)).getItems().stream()
-        .filter(option -> option.getText().equals(item)).findFirst().orElseThrow().fire());
+    runFx(() -> fireFormatItem(menu, item));
+  }
+
+  private void fireFormatItem(String menu, String item) {
+    ((MenuButton) ed.lookup("#editor-" + menu)).getItems().stream()
+        .filter(option -> item.equals(option.getText())).findFirst().orElseThrow().fire();
   }
 
   private boolean showsFormat(String menu, String value, boolean selected) {
     MenuButton button = (MenuButton) ed.lookup("#editor-" + menu);
     String caption = button.getText();
     return caption.endsWith(": " + value) && button.getItems().stream()
+        .filter(RadioMenuItem.class::isInstance)
         .filter(item -> ((RadioMenuItem) item).isSelected())
         .map(item -> item.getText()).toList().equals(selected ? java.util.List.of(value) : java.util.List.of());
+  }
+
+  private DialogPane numberDialog(String fieldId) {
+    return Window.getWindows().stream().filter(Window::isShowing).map(w -> w.getScene().getRoot())
+        .filter(DialogPane.class::isInstance).map(DialogPane.class::cast)
+        .filter(pane -> pane.lookup("#" + fieldId) != null).findFirst().orElse(null);
   }
 
   private void chooseColor(String control, Color color) {
@@ -256,9 +273,19 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
       });
       assertTrue(Boolean.TRUE.equals(js("(() => {const s=document.querySelector('#suggest'), a=s.querySelector('.active');"
           + "return a.textContent==='Alpha 10' && s.scrollTop>0 && a.getBoundingClientRect().bottom<=s.getBoundingClientRect().bottom;})()")));
-      runFx(() -> { fireEditorKey(KeyCode.UP); fireEditorKey(KeyCode.ENTER); });
-      assertTrue(serialize().contains("[[|line=2|Alpha 9|Shown]]"));
+      runFx(() -> fireEditorKey(KeyCode.UP));
+      FxRobot robot = new FxRobot();
+      robot.press(KeyCode.ENTER);
+      runFx(this::fireTypedNewline);
+      robot.release(KeyCode.ENTER);
+      assertEquals(kind == NoteEditor.Kind.TEXT ? "[[|line=2|Alpha 9|Shown]]"
+          : "<p>[[|line=2|Alpha 9|Shown]]</p>", serialize());
       assertTrue(onFx(() -> host.internal.isEmpty()), "completing a line link stays in the source note");
+      String completed = serialize();
+      robot.press(KeyCode.ENTER);
+      runFx(this::fireTypedNewline);
+      robot.release(KeyCode.ENTER);
+      assertFalse(completed.equals(serialize()), "the next Enter behaves normally in " + kind);
     }
   }
 
@@ -341,6 +368,10 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
   private void fireEditorKey(KeyCode code) {
     javafx.event.Event.fireEvent(ed.webView(), new javafx.scene.input.KeyEvent(
         javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
+  }
+
+  private void fireTypedNewline() {
+    ed.webView().fireEvent(new KeyEvent(KeyEvent.KEY_TYPED, "\r", "", KeyCode.UNDEFINED, false, false, false, false));
   }
 
   @Test
@@ -518,13 +549,73 @@ class NoteEditorBehaviourUiTest extends EditorFixture {
   }
 
   @Test
-  void tableHeadingsQuotesCodeAndUndoRedo() throws Exception {
-    load("<p>start</p>", NoteEditor.Kind.HTML);
-    runFx(() -> ed.command(EditorCommand.TABLE));
-    String out = serialize();
-    assertEquals(3, out.split("<th>", -1).length - 1, out);
-    assertTrue(out.contains("<tbody>"));
+  void insertTablePromptsForDimensionsAndRejectsInvalidInput() throws Exception {
+    load("<p>before</p><p>after</p>", NoteEditor.Kind.HTML);
+    js("getSelection().collapse(document.querySelector('#doc p').firstChild, 6)");
+    Platform.runLater(() -> fireFormatItem("table", "Insert table"));
+    waitFor(5, () -> numberDialog("table-rows") != null);
+    runFx(() -> {
+      DialogPane pane = numberDialog("table-rows");
+      TextField rows = (TextField) pane.lookup("#table-rows");
+      TextField columns = (TextField) pane.lookup("#table-columns");
+      rows.setText("0");
+      columns.setText("2");
+      ((Button) pane.lookupButton(ButtonType.OK)).fire();
+      assertTrue(pane.getScene().getWindow().isShowing());
+      assertFalse(ed.dirtyProperty().get());
+      rows.setText("4");
+      ((Button) pane.lookupButton(ButtonType.OK)).fire();
+    });
+    waitFor(5, () -> ed.dirtyProperty().get());
+    assertTrue(Boolean.TRUE.equals(js("""
+        (() => {
+          const table = document.querySelector('#doc table');
+          const paragraphs = [...document.querySelectorAll('#doc p')];
+          const before = paragraphs.find(p => p.textContent === 'before');
+          const after = paragraphs.find(p => p.textContent === 'after');
+          return table.rows.length === 4 && [...table.rows].every(row => row.cells.length === 2)
+            && table.tHead.rows.length === 1 && table.tBodies[0].rows.length === 3
+            && !!(before.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !!(table.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+        })()
+        """)));
+  }
 
+  @Test
+  void customFontSizeResizesSelectedRichTextAndSupportsUndoAndRedo() throws Exception {
+    String html = "<p>before <b>tar</b>get after</p>";
+    load(html, NoteEditor.Kind.HTML);
+    runFx(() -> ed.focusEditor());
+    js("""
+        const p = document.querySelector('#doc p');
+        getSelection().setBaseAndExtent(p.querySelector('b').firstChild, 0, p.lastChild, 3);
+        """);
+    Platform.runLater(() -> fireFormatItem("size", "Custom size..."));
+    waitFor(5, () -> numberDialog("custom-font-size") != null);
+    runFx(() -> {
+      DialogPane pane = numberDialog("custom-font-size");
+      ((TextField) pane.lookup("#custom-font-size")).setText("23");
+      ((Button) pane.lookupButton(ButtonType.OK)).fire();
+    });
+    waitFor(5, () -> ed.dirtyProperty().get());
+    String applied = serialize();
+    assertTrue(Boolean.TRUE.equals(js("""
+        (() => {
+          const paragraph = document.querySelector('#doc p');
+          const sized = [...paragraph.querySelectorAll('span')].filter(s => getComputedStyle(s).fontSize === '23px');
+          return paragraph.innerText.replace(/\\u00a0/g, ' ') === 'before target after'
+            && sized.map(s => s.textContent).join('') === 'target'
+            && sized.some(s => s.textContent === 'tar' && parseInt(getComputedStyle(s).fontWeight) >= 600);
+        })()
+        """)), applied);
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals(html, serialize());
+    runFx(() -> ed.command(EditorCommand.REDO));
+    assertEquals(applied, serialize());
+  }
+
+  @Test
+  void headingsQuotesCodeAndUndoRedo() throws Exception {
     load("<p>title</p>", NoteEditor.Kind.HTML);
     js("(function(){var r=document.createRange();r.selectNodeContents(document.querySelector('#doc p'));"
         + "var s=getSelection();s.removeAllRanges();s.addRange(r);})()");

@@ -53,12 +53,14 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeView;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.transform.Scale;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
@@ -105,6 +107,7 @@ import skrib.workspace.Workspace;
 public final class MainWindow implements VaultSidebar.Listener, GestureController.Targets {
   private static final Logger LOG = Log.get(MainWindow.class);
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+  private static final double ZOOM_STEP = 1.1;
   static final String EMPTY_NOTE = "<html dir=\"ltr\"><head></head><body contenteditable=\"true\"></body></html>";
   private static final String[] VAULT_COLORS = {"#2f6fde", "#c2410c", "#15803d", "#9333ea", "#b45309", "#0e7490", "#be185d", "#4d7c0f"};
 
@@ -120,6 +123,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private final PauseTransition feedbackTimer = new PauseTransition(Duration.seconds(2.5));
   private final Timeline autosaveTicker;
   private final BorderPane root = new BorderPane();
+  private final Scale appScale = new Scale();
+  private final StackPane viewport = new StackPane(root) {
+    @Override protected void layoutChildren() {
+      // Reflow at the zoomed viewport size rather than scaling a fixed layout and cropping it.
+      root.resizeRelocate(0, 0, getWidth() / appScale.getX(), getHeight() / appScale.getY());
+    }
+  };
   private final VaultSidebar sidebar;
   private final TabPane tabs = new TabPane();
   private final StackPane editorArea = new StackPane() {
@@ -253,12 +263,20 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     gestures.service().addStatusListener(st -> Platform.runLater(() -> onGestureStatus(st)));
     autosaveTicker.play();
     updateEmptyState();
-    return root;
+    root.getTransforms().add(appScale);
+    applyAppZoom(settings().appZoom);
+    return viewport;
   }
 
   /** After the scene exists: shortcuts, theme listeners, session restore. */
   public void attach(Scene scene) {
     scene.addEventFilter(KeyEvent.KEY_PRESSED, this::onShortcut);
+    scene.addEventFilter(ScrollEvent.SCROLL, e -> {
+      if (e.isShortcutDown() && !e.isInertia() && e.getDeltaY() != 0) {
+        runFocusedShortcut(e.getDeltaY() > 0 ? "view.zoomIn" : "view.zoomOut");
+        e.consume();
+      }
+    });
     scene.focusOwnerProperty().addListener((o, a, b) -> {
       gestures.contextChanged();
       contextLabel.setText("Gestures act on: " + currentContext().label);
@@ -341,9 +359,15 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("view.search", "Search notes").category("View").shortcut(Shortcuts.SEARCH).run(this::focusSearch));
     reg(AppAction.of("view.toggleSidebar", "Show/hide sidebar").category("View").shortcut(Shortcuts.TOGGLE_NOTES_LIST).gestureSafe()
         .run(this::toggleSidebar));
-    reg(AppAction.of("view.zoomIn", "Zoom in").category("View").shortcut(Shortcuts.ZOOM_IN).gestureSafe().run(() -> zoomBy(1.1)));
-    reg(AppAction.of("view.zoomOut", "Zoom out").category("View").shortcut(Shortcuts.ZOOM_OUT).gestureSafe().run(() -> zoomBy(1 / 1.1)));
-    reg(AppAction.of("view.zoomReset", "Reset zoom").category("View").shortcut(Shortcuts.ZOOM_RESET).gestureSafe().run(() -> setZoom(1.0)));
+    reg(AppAction.of("view.zoomIn", "Zoom in editor").category("View").shortcut(Shortcuts.ZOOM_IN).gestureSafe()
+        .run(() -> zoomBy(ZOOM_STEP)));
+    reg(AppAction.of("view.zoomOut", "Zoom out editor").category("View").shortcut(Shortcuts.ZOOM_OUT).gestureSafe()
+        .run(() -> zoomBy(1 / ZOOM_STEP)));
+    reg(AppAction.of("view.zoomReset", "Reset editor zoom").category("View").shortcut(Shortcuts.ZOOM_RESET).gestureSafe()
+        .run(() -> setZoom(1.0)));
+    reg(AppAction.of("view.appZoomIn", "Zoom in app").category("View").run(() -> setAppZoom(appScale.getX() * ZOOM_STEP)));
+    reg(AppAction.of("view.appZoomOut", "Zoom out app").category("View").run(() -> setAppZoom(appScale.getX() / ZOOM_STEP)));
+    reg(AppAction.of("view.appZoomReset", "Reset app zoom").category("View").run(() -> setAppZoom(1.0)));
     reg(AppAction.of("editor.scrollUp", "Scroll up").category("View").gestureSafe().enabledWhen(() -> currentTab() != null)
         .run(() -> currentTab().editor().scrollBy(-120)));
     reg(AppAction.of("editor.scrollDown", "Scroll down").category("View").gestureSafe().enabledWhen(() -> currentTab() != null)
@@ -469,7 +493,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     menuRefreshers.add(() -> reduced.setSelected(settings().reducedMotion));
     view.getItems().addAll(item("view.toggleSidebar"), item("view.backlinks"), item("view.graph"), item("view.graphLocal"),
         item("view.search"), item("view.palette"), new SeparatorMenuItem(),
-        item("view.zoomIn"), item("view.zoomOut"), item("view.zoomReset"), new SeparatorMenuItem(), sort, item("note.togglePin"),
+        item("view.zoomIn"), item("view.zoomOut"), item("view.zoomReset"),
+        item("view.appZoomIn"), item("view.appZoomOut"), item("view.appZoomReset"),
+        new SeparatorMenuItem(), sort, item("note.togglePin"),
         themeMenu, reduced);
 
     Menu hands = new Menu("_Hands Free");
@@ -679,10 +705,39 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     for (Map.Entry<KeyCombination, String> s : keymap.entrySet()) {
       if (s.getKey().match(e)) {
         e.consume();
-        actions.run(s.getValue(), ActionRegistry.Source.SHORTCUT);
+        runFocusedShortcut(s.getValue());
         return;
       }
     }
+    if (!e.isShortcutDown() || e.isAltDown()) return;
+    String alias = switch (e.getCode()) {
+      case PLUS, ADD -> Shortcuts.ZOOM_IN;
+      case EQUALS -> e.isShiftDown() ? Shortcuts.ZOOM_IN : null;
+      case SUBTRACT -> e.isShiftDown() ? null : Shortcuts.ZOOM_OUT;
+      case NUMPAD0 -> e.isShiftDown() ? null : Shortcuts.ZOOM_RESET;
+      default -> null;
+    };
+    if (alias != null && Shortcuts.DEFAULTS.get(alias).equals(settings().shortcuts.get(alias))) {
+      String action = keymap.get(KeyCombination.valueOf(Shortcuts.DEFAULTS.get(alias)));
+      if (action != null) {
+        e.consume();
+        runFocusedShortcut(action);
+      }
+    }
+  }
+
+  private void runFocusedShortcut(String action) {
+    NoteTab tab = currentTab();
+    Node focus = stage.getScene().getFocusOwner();
+    if (graphVisible || tab == null || !isInside(focus, tab.editor().node())) {
+      action = switch (action) {
+        case "view.zoomIn" -> "view.appZoomIn";
+        case "view.zoomOut" -> "view.appZoomOut";
+        case "view.zoomReset" -> "view.appZoomReset";
+        default -> action;
+      };
+    }
+    actions.run(action, ActionRegistry.Source.SHORTCUT);
   }
 
   // ================================================================== session
@@ -2578,6 +2633,20 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       settings().zoom = clamped;
       context.saveSettingsAsync();
     }
+  }
+
+  private void setAppZoom(double zoom) {
+    double clamped = Math.max(Settings.MIN_APP_ZOOM, Math.min(Settings.MAX_APP_ZOOM, zoom));
+    if (Math.abs(appScale.getX() - clamped) < 1e-6) return;
+    applyAppZoom(clamped);
+    settings().appZoom = clamped;
+    context.saveSettingsAsync();
+  }
+
+  private void applyAppZoom(double zoom) {
+    appScale.setX(zoom);
+    appScale.setY(zoom);
+    viewport.requestLayout();
   }
 
   private void setTheme(String pref) {

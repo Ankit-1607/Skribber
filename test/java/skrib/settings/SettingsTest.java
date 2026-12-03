@@ -35,11 +35,15 @@ class SettingsTest {
     Settings s = new Settings();
     s.vaultPath = dir.toString();
     s.autosave = true;
+    s.zoom = 1.4;
+    s.appZoom = 0.9;
     s.activeProfile = "Study";
     s.profiles.get(0).bindings.get(Gestures.SWIPE_LEFT).cooldownMs = 900;
     store.save(s);
     Settings back = store.load(null);
     assertTrue(back.autosave);
+    assertEquals(1.4, back.zoom);
+    assertEquals(0.9, back.appZoom);
     assertEquals("Study", back.activeProfile);
     assertEquals(900, back.profiles.get(0).bindings.get(Gestures.SWIPE_LEFT).cooldownMs);
     assertEquals(dir.toString(), back.vaultPath);
@@ -113,6 +117,18 @@ class SettingsTest {
   }
 
   @Test
+  void fixesLegacyZoomResetWithoutTakingAnAssignedKey() throws Exception {
+    Path f = dir.resolve("settings.json");
+    Files.writeString(f, "{\"schemaVersion\":2,\"shortcuts\":{\"zoomReset\":\"Shortcut+Digit0\"}}");
+    assertEquals("Shortcut+0", new SettingsStore(f).load(null).shortcuts.get(Shortcuts.ZOOM_RESET));
+
+    Files.writeString(f, "{\"schemaVersion\":2,\"shortcuts\":{\"save\":\"Shortcut+0\",\"zoomReset\":\"Shortcut+Digit0\"}}");
+    Settings s = new SettingsStore(f).load(null);
+    assertEquals("Shortcut+0", s.shortcuts.get(Shortcuts.SAVE));
+    assertEquals("", s.shortcuts.get(Shortcuts.ZOOM_RESET));
+  }
+
+  @Test
   void workspaceRoundTripAndSanitizing() throws Exception {
     Path f = dir.resolve("settings.json");
     Settings s = new Settings();
@@ -137,11 +153,12 @@ class SettingsTest {
   @Test
   void invalidValuesAreSanitizedOnLoad() throws Exception {
     Path f = dir.resolve("settings.json");
-    Files.writeString(f, "{\"schemaVersion\":1,\"autosaveDelayMs\":5,\"zoom\":40,\"activeProfile\":\"Nope\","
+    Files.writeString(f, "{\"schemaVersion\":1,\"autosaveDelayMs\":5,\"zoom\":40,\"appZoom\":4,\"activeProfile\":\"Nope\","
         + "\"shortcuts\":{\"save\":\"Shortcut+S\",\"newNote\":\"Shortcut+S\"},\"recognizer\":\"temporal\"}", StandardCharsets.UTF_8);
     Settings s = new SettingsStore(f).load(null);
     assertEquals(1500, s.autosaveDelayMs);
     assertEquals(1.0, s.zoom);
+    assertEquals(1.0, s.appZoom);
     assertEquals("Work", s.activeProfile);
     assertEquals("kinematic", s.recognizer);
     assertEquals(Shortcuts.DEFAULTS, s.shortcuts);

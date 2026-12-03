@@ -45,9 +45,9 @@ public final class Shortcuts {
     put(d, l, SEARCH, "Shortcut+F", "Search notes");
     put(d, l, NEXT_NOTE, "Shortcut+Page Down", "Next note");
     put(d, l, PREV_NOTE, "Shortcut+Page Up", "Previous note");
-    put(d, l, ZOOM_IN, "Shortcut+Equals", "Zoom in");
-    put(d, l, ZOOM_OUT, "Shortcut+Minus", "Zoom out");
-    put(d, l, ZOOM_RESET, "Shortcut+Digit0", "Reset zoom");
+    put(d, l, ZOOM_IN, "Shortcut+Equals", "Zoom in (focused area)");
+    put(d, l, ZOOM_OUT, "Shortcut+Minus", "Zoom out (focused area)");
+    put(d, l, ZOOM_RESET, "Shortcut+0", "Reset zoom (focused area)");
     put(d, l, TOGGLE_NOTES_LIST, "Shortcut+Shift+L", "Show/hide notes list");
     put(d, l, TOGGLE_GESTURES, "Shortcut+Shift+G", "Turn hand gestures on/off (camera)");
     put(d, l, PAUSE_GESTURES, "F8", "Pause/resume gesture control");

@@ -1,5 +1,6 @@
 package skrib.ui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static skrib.ui.SkribHarness.onFx;
 import static skrib.ui.SkribHarness.runFx;
@@ -9,6 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.ScrollEvent;
 import javafx.scene.web.WebView;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
@@ -81,6 +85,57 @@ class EditorLayoutUiTest {
     runFx(() -> application.NoteApplication.current.run("view.toggleSidebar", skrib.actions.ActionRegistry.Source.MENU));
     waitFor(5, () -> fill() > 0.97);
     h.screenshot("editor-maximized-no-sidebar");
+  }
+
+  @Test
+  void zoomShortcutsAndWheelFollowFocusAndKeepAppAndEditorIndependent() throws Exception {
+    open();
+    WebView editor = webView();
+    Node search = onFx(() -> h.scene().lookup("#searchField"));
+    Node status = onFx(() -> h.scene().lookup("#saveStatus"));
+    double fullHeight = onFx(() -> status.localToScene(status.getLayoutBounds()).getMaxY());
+    double searchHeight = onFx(() -> search.localToScene(search.getLayoutBounds()).getHeight());
+
+    runFx(editor::requestFocus);
+    waitFor(5, editor::isFocused);
+    runFx(() -> zoomKey(editor, KeyCode.EQUALS, true)); // Ctrl+Plus on the main keyboard
+    assertEquals(1.1, onFx(editor::getZoom), 0.001);
+    assertEquals(searchHeight, onFx(() -> search.localToScene(search.getLayoutBounds()).getHeight()), 0.01);
+    runFx(() -> zoomWheel(editor, -40, true));
+    assertEquals(1.0, onFx(editor::getZoom), 0.001);
+    runFx(() -> zoomKey(editor, KeyCode.ADD, false));
+    assertEquals(1.1, onFx(editor::getZoom), 0.001);
+    runFx(() -> zoomWheel(editor, 40, false));
+    assertEquals(1.1, onFx(editor::getZoom), 0.001);
+
+    runFx(search::requestFocus);
+    waitFor(5, search::isFocused);
+    runFx(() -> zoomWheel(search, 40, true));
+    waitFor(5, () -> search.localToScene(search.getLayoutBounds()).getHeight() > searchHeight * 1.05);
+    assertEquals(1.1, onFx(editor::getZoom), 0.001);
+    assertEquals(fullHeight, onFx(() -> status.localToScene(status.getLayoutBounds()).getMaxY()), 5);
+    assertTrue(fill() > 0.97);
+    runFx(() -> zoomKey(search, KeyCode.MINUS, false));
+    waitFor(5, () -> Math.abs(search.localToScene(search.getLayoutBounds()).getHeight() - searchHeight) < 0.01);
+
+    runFx(() -> zoomKey(search, KeyCode.EQUALS, false));
+    runFx(editor::requestFocus);
+    waitFor(5, editor::isFocused);
+    runFx(() -> zoomKey(editor, KeyCode.DIGIT0, false));
+    assertEquals(1.0, onFx(editor::getZoom), 0.001);
+    assertTrue(onFx(() -> search.localToScene(search.getLayoutBounds()).getHeight()) > searchHeight * 1.05);
+    runFx(() -> application.NoteApplication.current.run("view.appZoomReset", skrib.actions.ActionRegistry.Source.MENU));
+    waitFor(5, () -> Math.abs(search.localToScene(search.getLayoutBounds()).getHeight() - searchHeight) < 0.01);
+  }
+
+  private static void zoomKey(Node target, KeyCode key, boolean shift) {
+    target.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, shift, true, false, false));
+  }
+
+  private static void zoomWheel(Node target, double delta, boolean control) {
+    target.fireEvent(new ScrollEvent(ScrollEvent.SCROLL, 0, 0, 0, 0, false, control, false, false, false, false,
+        0, delta, 0, delta, ScrollEvent.HorizontalTextScrollUnits.NONE, 0,
+        ScrollEvent.VerticalTextScrollUnits.NONE, 0, 0, null));
   }
 
   @Test

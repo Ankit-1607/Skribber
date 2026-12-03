@@ -14,11 +14,13 @@ current paragraph, heading, or quote.
 
 **Style**, **Font**, and **Size** follow the caret and mark the active options in their menus.
 If you select text with different styles, fonts, or sizes, the affected menus show **Mixed**.
+To set an exact size, select text and choose **Size > Custom size...** (1–200 pixels).
 
 **Page** sets the background color of the whole note. The color is saved with the note.
 To remove it, choose **Layout > Reset page color** rather than using text undo.
 
-Use **Table** to insert a table. Place the caret in a cell to add or delete a row or column.
+Choose **Table > Insert table** and enter the number of rows (1–100, including the header)
+and columns (1–30). Place the caret in a cell to add or delete a row or column.
 Row and column editing requires a rectangular table without merged cells. Use **Delete table**
 to remove the whole table, including its last row or column.
 
@@ -35,6 +37,13 @@ licensed under CC BY 4.0.
 
 The left gutter shows the line numbers used by [line links](help:links). Blank lines count;
 soft wraps don't.
+
+## Zoom
+
+With the editor focused, use **Ctrl+Plus**, **Ctrl+Minus**, or **Ctrl+mouse wheel** to resize
+note content without editing it. Focus another area, such as the sidebar, to zoom the whole
+main window instead. **Ctrl+0** resets the focused area's zoom. The **View** menu also offers
+separate editor and app zoom commands. Skrib remembers both levels independently.
 
 ## Tabs
 

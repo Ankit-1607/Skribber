@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +39,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.RadioMenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
@@ -113,6 +115,7 @@ public final class NoteEditor extends StackPane {
   private boolean crlf;
   private boolean activeContent;
   private boolean readOnly;
+  private boolean acceptingSuggestionWithEnter;
   private boolean dark;
   private boolean focusedWriting;
   private long version;
@@ -157,6 +160,16 @@ public final class NoteEditor extends StackPane {
     view.setPrefSize(100, 100); // small preference: the BorderPane centre gives it all remaining space
     view.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
     view.addEventFilter(KeyEvent.KEY_PRESSED, this::onKeyPressed);
+    view.addEventFilter(KeyEvent.KEY_TYPED, e -> {
+      // Glass can send a separate typed newline even when the press was consumed.
+      if (acceptingSuggestionWithEnter && ("\r".equals(e.getCharacter()) || "\n".equals(e.getCharacter()))) e.consume();
+    });
+    view.addEventFilter(KeyEvent.KEY_RELEASED, e -> {
+      if (e.getCode() == KeyCode.ENTER) acceptingSuggestionWithEnter = false;
+    });
+    view.focusedProperty().addListener((o, before, focused) -> {
+      if (!focused) acceptingSuggestionWithEnter = false;
+    });
     addEventHandler(KeyEvent.KEY_PRESSED, e -> {
       // The WebView has already had its turn. At a document boundary it can leave an
       // arrow unhandled; don't let the enclosing TabPane treat that as tab navigation.
@@ -266,6 +279,10 @@ public final class NoteEditor extends StackPane {
     if (!ready.get()) return;
     if (cmd == EditorCommand.LINK) {
       promptLink();
+      return;
+    }
+    if (value == null && (cmd == EditorCommand.TABLE || cmd == EditorCommand.CUSTOM_FONT_SIZE)) {
+      promptFormatting(cmd);
       return;
     }
     Object feedback = js("Skrib.cmd(" + GSON.toJson(cmd.name()) + "," + GSON.toJson(value) + ")");
@@ -433,6 +450,10 @@ public final class NoteEditor extends StackPane {
   }
 
   private void onKeyPressed(KeyEvent e) {
+    if (acceptingSuggestionWithEnter && e.getCode() == KeyCode.ENTER) {
+      e.consume();
+      return;
+    }
     host.onEditorKey(e);
     if (e.isConsumed()) return;
     if (ready.get() && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown() && !e.isShiftDown()) {
@@ -444,6 +465,7 @@ public final class NoteEditor extends StackPane {
         default -> null;
       };
       if (key != null && Boolean.TRUE.equals(js("Skrib.suggestionKey(" + GSON.toJson(key) + ")"))) {
+        acceptingSuggestionWithEnter = e.getCode() == KeyCode.ENTER;
         e.consume();
         return;
       }
@@ -646,6 +668,72 @@ public final class NoteEditor extends StackPane {
     focusEditor();
   }
 
+  private record NumberInput(String id, String label, int initial, int max) {
+    int read(TextField field) {
+      String value = field.getText().strip();
+      if (!value.matches("[0-9]{1,3}")) return 0;
+      int number = Integer.parseInt(value);
+      return number <= max ? number : 0;
+    }
+  }
+
+  private void promptFormatting(EditorCommand cmd) {
+    if (kind != Kind.HTML || readOnly) return;
+    boolean table = cmd == EditorCommand.TABLE;
+    focusEditor();
+    if (!Boolean.TRUE.equals(js("Skrib.rememberFormattingSelection(" + !table + ")"))) {
+      showError("Select the text you want to resize first.");
+      return;
+    }
+    List<NumberInput> inputs = table
+        ? List.of(new NumberInput("table-rows", "Rows (including the header)", 3, 100),
+            new NumberInput("table-columns", "Columns", 3, 30))
+        : List.of(new NumberInput("custom-font-size", "Font size in pixels", 16, 200));
+    Dialog<ButtonType> dialog = new Dialog<>();
+    dialog.setTitle(table ? "Insert table" : "Custom font size");
+    VBox content = new VBox(6);
+    List<TextField> fields = new ArrayList<>();
+    for (NumberInput input : inputs) {
+      TextField field = new TextField(Integer.toString(input.initial()));
+      field.setId(input.id());
+      Label label = new Label(input.label());
+      label.setLabelFor(field);
+      content.getChildren().addAll(label, field);
+      fields.add(field);
+    }
+    Label error = new Label();
+    content.getChildren().add(error);
+    dialog.getDialogPane().setContent(content);
+    dialog.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+    if (getScene() != null) dialog.initOwner(getScene().getWindow());
+    dialog.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(javafx.event.ActionEvent.ACTION, e -> {
+      for (int i = 0; i < inputs.size(); i++) {
+        NumberInput input = inputs.get(i);
+        if (input.read(fields.get(i)) == 0) {
+          error.setText(input.label() + ": enter a whole number from 1 to " + input.max() + ".");
+          fields.get(i).requestFocus();
+          e.consume();
+          break;
+        }
+      }
+    });
+    dialog.setOnShown(e -> {
+      fields.getFirst().requestFocus();
+      fields.getFirst().selectAll();
+    });
+    boolean confirmed = dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
+    focusEditor();
+    boolean restored = Boolean.TRUE.equals(js("Skrib.restoreFormattingSelection()"));
+    if (!confirmed) return;
+    if (!restored) {
+      showError("The selection is no longer available. Try again in the current note.");
+      return;
+    }
+    String value = Integer.toString(inputs.getFirst().read(fields.getFirst()));
+    if (table) value += "x" + inputs.getLast().read(fields.getLast());
+    command(cmd, value);
+  }
+
   private boolean isExternalLink(String value) {
     String lower = value.strip().toLowerCase(Locale.ROOT);
     return kind == Kind.HTML && (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("mailto:"));
@@ -712,6 +800,7 @@ public final class NoteEditor extends StackPane {
       String size = Integer.toString(i + 1);
       sizeMenu.add(sizes.get(i), size, EditorCommand.FONT_SIZE, size);
     }
+    sizeMenu.getItems().addAll(new SeparatorMenuItem(), item("Custom size...", EditorCommand.CUSTOM_FONT_SIZE));
     formatting.getChildren().addAll(styleMenu, fontMenu, sizeMenu,
         colorControl("Text", EditorCommand.TEXT_COLOR, Color.BLACK),
         colorControl("Highlight", EditorCommand.HIGHLIGHT_COLOR, Color.YELLOW),
@@ -776,8 +865,8 @@ public final class NoteEditor extends StackPane {
       current = value;
       RadioMenuItem match = null;
       for (MenuItem item : getItems()) {
-        if (value.equalsIgnoreCase((String) item.getUserData())) {
-          match = (RadioMenuItem) item;
+        if (item instanceof RadioMenuItem choice && value.equalsIgnoreCase((String) choice.getUserData())) {
+          match = choice;
           break;
         }
       }
