@@ -20,8 +20,13 @@ public final class SettingsValidator {
       Gestures.SWIPE_LEFT, Gestures.SWIPE_RIGHT,
       Gestures.NEXT_NOTE, Gestures.PREV_NOTE,
       Gestures.ZOOM_IN, Gestures.ZOOM_OUT);
+  public static final List<String> RECOGNIZERS = List.of("kinematic", "pose_controls", "temporal", "legacy_static");
 
   private SettingsValidator() {}
+
+  public static boolean requiresRecognizerModel(String recognizer) {
+    return "temporal".equals(recognizer) || "legacy_static".equals(recognizer);
+  }
 
   public static List<String> validate(Settings s) {
     List<String> p = new ArrayList<>();
@@ -36,8 +41,8 @@ public final class SettingsValidator {
     if (!validAppZoom(s.appZoom)) p.add("appZoom must be between " + Settings.MIN_APP_ZOOM + " and " + Settings.MAX_APP_ZOOM);
     if (!Set.of("NAME", "NAME_DESC", "MODIFIED").contains(s.sortMode)) p.add("sortMode must be NAME, NAME_DESC or MODIFIED");
     if (!Set.of("any", "left", "right").contains(s.preferredHand)) p.add("preferredHand must be any, left or right");
-    if (!Set.of("kinematic", "temporal", "legacy_static").contains(s.recognizer)) p.add("recognizer must be kinematic, temporal or legacy_static");
-    if (!"kinematic".equals(s.recognizer) && (s.recognizerModel == null || s.recognizerModel.isBlank())) {
+    if (s.recognizer == null || !RECOGNIZERS.contains(s.recognizer)) p.add("recognizer must be " + String.join(", ", RECOGNIZERS));
+    if (requiresRecognizerModel(s.recognizer) && (s.recognizerModel == null || s.recognizerModel.isBlank())) {
       p.add("recognizer '" + s.recognizer + "' requires a model file");
     }
 
@@ -155,8 +160,8 @@ public final class SettingsValidator {
     if (!validAppZoom(s.appZoom)) { s.appZoom = 1.0; fixes.add("appZoom reset"); }
     if (!Set.of("NAME", "NAME_DESC", "MODIFIED").contains(s.sortMode)) { s.sortMode = "NAME"; fixes.add("sortMode reset"); }
     if (!Set.of("any", "left", "right").contains(s.preferredHand)) { s.preferredHand = "any"; fixes.add("preferredHand reset"); }
-    if (!Set.of("kinematic", "temporal", "legacy_static").contains(s.recognizer)
-        || (!"kinematic".equals(s.recognizer) && (s.recognizerModel == null || s.recognizerModel.isBlank()))) {
+    if (s.recognizer == null || !RECOGNIZERS.contains(s.recognizer)
+        || (requiresRecognizerModel(s.recognizer) && (s.recognizerModel == null || s.recognizerModel.isBlank()))) {
       s.recognizer = "kinematic";
       fixes.add("recognizer reset to kinematic");
     }

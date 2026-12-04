@@ -109,7 +109,9 @@ Saving rules:
   restored byte-for-byte on save. Local images inside the vault are shown via `data:` URIs that
   Java reads. Images outside the vault and remote images show a dashed placeholder and are saved
   unchanged.
-- Pasted HTML passes through the same sanitiser and neutraliser.
+- Pasted HTML passes through the same sanitiser and neutraliser. If the clipboard's HTML
+  collapses line breaks but its plain-text version has multiple lines, Skrib pastes the
+  plain-text version to preserve the line breaks.
 
 ## 5. Images and attachments
 

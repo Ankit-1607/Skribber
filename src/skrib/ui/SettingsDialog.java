@@ -174,7 +174,7 @@ public final class SettingsDialog {
   /** Built-in profile descriptions; copies and renamed profiles are "custom". */
   static String describe(String name) {
     return switch (name) {
-      case "Work" -> "Work: swipes move between notes or list items, two fingers scroll, pinch tap opens, pinch and drag moves the graph.";
+      case "Work" -> "Work: swipes move between notes or list items, finger flicks scroll, pinch tap opens, pinch and drag moves the graph.";
       case "Study" -> "Study: for reading. Swipes are off so notes never switch by accident; scrolling and pinch stay on. Slightly stricter detection.";
       case "Presentation" -> "Presentation: scrolling is off, and swipes wait longer (1.2 s) between moves so a note never skips twice.";
       default -> "Custom profile. Choose which gestures are on and what they do; every action also has a keyboard shortcut.";
@@ -186,8 +186,10 @@ public final class SettingsDialog {
 
   private void rebuildGestureRows() {
     GestureProfile p = s.activeProfile();
+    boolean poseControls = "pose_controls".equals(s.recognizer);
     sensitivity.setValue(p.sensitivity);
-    profileDescription.setText(describe(p.name));
+    profileDescription.setText(poseControls ? "Pose controls use the same profile actions: a pointing slide "
+        + "replaces the corresponding swipe, and moving two raised fingers replaces the scroll flick." : describe(p.name));
     gestureRows.getChildren().clear();
     GridPane g = new GridPane();
     g.setHgap(10);
@@ -203,7 +205,12 @@ public final class SettingsDialog {
       en.setSelected(b.enabled);
       en.selectedProperty().addListener((o, x, y) -> { b.enabled = y; revalidate(); });
       Label title = new Label(info.label());
-      Label how = new Label(info.howTo());
+      Label how = new Label(poseControls ? switch (e.getKey()) {
+        case Gestures.SWIPE_LEFT -> "Hold up just your index finger, pause, then slide your hand right.";
+        case Gestures.SWIPE_RIGHT -> "Hold up just your index finger, pause, then slide your hand left.";
+        case Gestures.SCROLL -> "Hold up two fingers, pause, then move your hand up or down. Return to center to stop.";
+        default -> info.howTo();
+      } : info.howTo());
       how.getStyleClass().add("muted");
       how.setWrapText(true);
       how.setMaxWidth(330);
@@ -212,7 +219,8 @@ public final class SettingsDialog {
       // gestures the selected recognizer never produces: shown (settings kept) but disabled, with the reason
       String unavailable = LEGACY.contains(e.getKey()) && !"legacy_static".equals(s.recognizer)
           ? "Only with Camera & engine › Recognizer: legacy_static"
-          : KINEMATIC_ONLY.contains(e.getKey()) && !"kinematic".equals(s.recognizer) ? "Only with Camera & engine › Recognizer: kinematic" : null;
+          : KINEMATIC_ONLY.contains(e.getKey()) && SettingsValidator.requiresRecognizerModel(s.recognizer)
+              ? "Only with Camera & engine › Recognizer: kinematic or pose_controls" : null;
       if (unavailable != null) how.setText(unavailable);
       if (Gestures.PAUSE_TOGGLE.equals(e.getKey())) how.setText(how.getText() + " — off by default; easy to do by accident while talking");
       ComboBox<GestureAction> action = new ComboBox<>(FXCollections.observableArrayList(
@@ -245,7 +253,7 @@ public final class SettingsDialog {
     ComboBox<String> hand = new ComboBox<>(FXCollections.observableArrayList("any", "right", "left"));
     hand.setValue(s.preferredHand);
     hand.setOnAction(e -> { s.preferredHand = hand.getValue(); revalidate(); });
-    ComboBox<String> rec = new ComboBox<>(FXCollections.observableArrayList("kinematic", "temporal", "legacy_static"));
+    ComboBox<String> rec = new ComboBox<>(FXCollections.observableArrayList(SettingsValidator.RECOGNIZERS));
     rec.setValue(s.recognizer);
     TextField model = new TextField(s.recognizerModel);
     model.textProperty().addListener((o, a, b) -> { s.recognizerModel = b.trim(); revalidate(); });
@@ -272,7 +280,8 @@ public final class SettingsDialog {
     g.addRow(r++, new Label("Debug camera overlay"), overlay);
     g.addRow(r++, new Label("Python (development only)"), python);
     g.addRow(r++, new Label("Automatic restarts after a crash"), restarts);
-    g.add(note("Changes on this tab restart the gesture engine. 'kinematic' needs no model. 'legacy_static' uses "
+    g.add(note("Changes on this tab restart the gesture engine. 'pose_controls' uses two fingers for scroll and "
+        + "point-and-slide for navigation. It needs no model, like 'kinematic'. 'legacy_static' uses "
         + "gesture-worker/models/legacy_static.npz (original pose model). 'temporal' needs a model trained on real recordings "
         + "(see docs/MODEL.md)."), 0, r, 2, 1);
     return g;

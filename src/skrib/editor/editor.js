@@ -1667,19 +1667,77 @@
     else editProjectedClick(e);
   });
 
-  // pasted HTML goes through the same sanitiser and resource neutraliser
+  function hasPasteLineBreaks(body) {
+    let textBlock;
+    function walk(node, block, keepBreaks) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (keepBreaks && node.nodeValue.includes('\n')) return true;
+        if (!node.nodeValue.trim()) return false;
+        if (textBlock !== undefined && textBlock !== block) return true;
+        textBlock = block;
+        return false;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE || node.hidden || node.style?.display === 'none') return false;
+      if (node.tagName === 'BR' || node.tagName === 'HR') return true;
+      if (LOGICAL_BLOCK.has(node.tagName) || /^(block|flex|grid|list-item|table|flow-root)$/.test(node.style?.display)) {
+        block = node;
+      }
+      if (node.style?.whiteSpace) keepBreaks = /^(pre|pre-wrap|pre-line|break-spaces)$/.test(node.style.whiteSpace);
+      else if (node.tagName === 'PRE') keepBreaks = true;
+      for (const child of node.childNodes) if (walk(child, block, keepBreaks)) return true;
+      return false;
+    }
+    return walk(body, body, false);
+  }
+
+  function markdownPaste(plain) {
+    let converted = false;
+    const inline = str => {
+      const links = /(?<!!)\[([^\][\n]+)\]\(((?:https?:\/\/|mailto:)[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)\)/gi;
+      let end = 0, out = '';
+      for (const match of str.matchAll(links)) {
+        out += esc(str.slice(end, match.index)) + '<a href="' + escAttr(match[2]) + '">' + esc(match[1]) + '</a>';
+        end = match.index + match[0].length;
+        converted = true;
+      }
+      return out + esc(str.slice(end));
+    };
+    const fences = /^ {0,3}(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^ {0,3}\1[ \t]*(?=\n|$)/gm;
+    let end = 0, out = '';
+    for (const match of plain.matchAll(fences)) {
+      out += inline(plain.slice(end, match.index)).replace(/\n/g, '<br>');
+      // The fence's last newline separates the content from the closing delimiter.
+      out += '<pre class="skrib-pasted-code"><code>' + esc(match[2].replace(/\n$/, '')) + '</code></pre>';
+      end = match.index + match[0].length;
+      if (plain[end] === '\n') end++;
+      converted = true;
+    }
+    out += inline(plain.slice(end)).replace(/\n/g, '<br>');
+    return converted ? out : null;
+  }
+
+  // Pasted HTML goes through the same sanitiser and resource neutraliser.
   doc.addEventListener('paste', e => {
     const cd = e.clipboardData;
     if (!cd || !state.editable) return;
     const h = cd.getData('text/html');
-    if (!h) return;
+    const plain = cd.getData('text/plain').replace(/\r\n?/g, '\n');
+    let rich;
+    if (h) {
+      rich = new DOMParser().parseFromString(h, 'text/html').body;
+      sanitize(rich);
+      for (const el of rich.querySelectorAll('meta, style, title, link')) el.remove();
+      neutralize(rich, {});
+    }
+    const flat = rich && !hasPasteLineBreaks(rich);
+    const markdown = (!rich || !rich.querySelector(':not(div, p, span, br)')) ? markdownPaste(plain) : null;
+    if (!rich && markdown === null) return;
     e.preventDefault();
-    const d = new DOMParser().parseFromString(h, 'text/html');
-    sanitize(d);
-    for (const el of Array.from(d.body.querySelectorAll('meta, style, title, link'))) el.remove();
-    neutralize(d.body, {});
-    html(d.body.innerHTML);
-    changed();
+    const seq = state.seq;
+    const inserted = markdown !== null ? html(markdown)
+      : flat && plain.trim().includes('\n') ? document.execCommand('insertText', false, plain)
+      : html(rich.innerHTML);
+    if (inserted && state.seq === seq) changed();
   });
 
   // never navigate: forms, drops of files, and stray links

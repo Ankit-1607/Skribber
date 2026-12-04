@@ -48,8 +48,8 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 | `cameraIndex` | 0 | Camera device index |
 | `mirrorCamera` | true | Preview/overlay only: show a selfie (mirror) view. Gesture directions and hand labels never depend on it: "swipe left" always means moving your hand to **your** left. |
 | `cameraSourceMirrored` | false | Set only if the camera driver already mirrors its image (left/right hand labels appear swapped in setup). |
-| `recognizer` | `kinematic` | `kinematic` (default, no model), `temporal`, `legacy_static` |
-| `recognizerModel` | "" | Path to a `.npz` model bundle (non-kinematic recognizers) |
+| `recognizer` | `kinematic` | `kinematic` (default), `pose_controls` (hold and move), `temporal`, `legacy_static` |
+| `recognizerModel` | "" | Path to a `.npz` model bundle (`temporal` and `legacy_static` only) |
 | `debugOverlay` | false | Worker opens a local debug window with the landmark overlay (development) |
 | `pythonPath` | "" | Development only: explicit Python interpreter for the worker |
 | `workerMaxRestarts` | 3 | Automatic worker restarts before giving up |

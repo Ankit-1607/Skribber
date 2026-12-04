@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from skrib_worker import config as cfgmod
-from skrib_worker.camera import LatestFrameQueue
+from skrib_worker.camera import CameraSource, LatestFrameQueue
 from skrib_worker.config import GestureRule, PolicyConfig, WorkerConfig
 from skrib_worker.features import (
     encode,
@@ -511,6 +511,19 @@ class TestHandSelection:
     def test_deterministic_order_independent(self):
         a, b = self._hand(0.3, 0.15), self._hand(0.7, 0.15)
         assert select_hand([a, b], "any", None, 0.5) is select_hand([b, a], "any", None, 0.5)
+
+
+def test_camera_thread_stops_and_joins_while_waiting_to_reconnect(monkeypatch):
+    unavailable = threading.Event()
+    camera = CameraSource(WorkerConfig().camera, LatestFrameQueue(), lambda *_: unavailable.set())
+    monkeypatch.setattr(camera, "_open", lambda: False)
+    camera.start()
+    try:
+        assert unavailable.wait(timeout=2)
+    finally:
+        camera.stop()
+        camera.join(timeout=2)
+    assert not camera.is_alive()
 
 
 class TestLatestFrameQueue:

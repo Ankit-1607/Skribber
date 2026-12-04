@@ -48,6 +48,15 @@ class TrackerConfig:
 
 @dataclass
 class KinematicConfig:
+    finger_motion: bool = False  # desktop camera enables finger flicks and reversed swipe mapping
+    # finger_motion scroll: a flick starts it, holding the fingers there keeps it going, coming back stops it
+    finger_hold_min_value: float = 0.45  # scroll speed while holding, at least this (|value|)
+    finger_return_margin: float = 0.12  # fingers moved back this far (hand units) from their furthest point -> stop
+    finger_return_ratio: float = 0.25  # ... or this fraction of the flick travel, whichever is larger
+    finger_still_motion: float = 0.06  # fingertip movement (hand units per ~75 ms) counted as "still"
+    finger_settle_ms: int = 150  # after a stop / reset: fingers still this long before a new flick counts
+    finger_max_palm_drift: float = 0.8  # whole hand moved this far (hand units) during a hold -> stop
+    finger_max_palm_turn_deg: float = 25.0  # whole hand rotated this much during a hold -> stop
     history_ms: int = 900
     # swipe (one-shot)
     swipe_min_distance: float = 1.6  # in hand-scale units (wrist -> middle MCP)
@@ -154,7 +163,7 @@ class PolicyConfig:
 
 @dataclass
 class RecognizerConfig:
-    kind: str = "kinematic"  # kinematic | temporal | legacy_static
+    kind: str = "kinematic"  # kinematic | pose_controls | temporal | legacy_static
     model_path: str = ""  # bundle for temporal / legacy_static
     temporal_stride: int = 2  # run temporal inference every N frames
 
@@ -297,8 +306,8 @@ def validate(cfg: WorkerConfig) -> list[str]:
         _check_range(p, f"policy.rules.{name}.min_ms", r.min_ms, 0, 5000)
         _check_range(p, f"policy.rules.{name}.cooldown_ms", r.cooldown_ms, 0, 10000)
         _check_range(p, f"policy.rules.{name}.repeat_ms", r.repeat_ms, 0, 10000)
-    if cfg.recognizer.kind not in ("kinematic", "temporal", "legacy_static"):
-        p.append("'recognizer.kind' must be kinematic|temporal|legacy_static")
+    if cfg.recognizer.kind not in ("kinematic", "pose_controls", "temporal", "legacy_static"):
+        p.append("'recognizer.kind' must be kinematic|pose_controls|temporal|legacy_static")
     if cfg.recognizer.kind in ("temporal", "legacy_static") and not cfg.recognizer.model_path:
         p.append(f"'recognizer.model_path' is required for recognizer '{cfg.recognizer.kind}'")
     _check_range(p, "recognizer.temporal_stride", cfg.recognizer.temporal_stride, 1, 30)

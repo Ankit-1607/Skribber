@@ -3,15 +3,15 @@
 Gestures
   * swipe_left / swipe_right (discrete): a complete, mostly-horizontal OPEN-PALM stroke.
     Strokes are segmented explicitly: onset (palm speed rises above swipe_onset_speed) ->
-    end (speed falls below swipe_end_ratio * peak). The complete stroke is then classified by
+    end (the hand slows down or clearly reverses). The complete stroke is then classified by
     duration (<= swipe_max_duration_ms), distance (>= swipe_min_distance hand units), direction
     dominance, peak speed, open-palm ratio and an onset-from-rest check. Classifying the whole
     stroke - rather than a sliding window mid-motion - is what rejects slow pans: they simply
     last too long. Cost: the event fires at stroke end (~50-100 ms after the hand stops).
   * scroll (continuous): hold a TWO-FINGER pose (index + middle extended). The palm position
     at activation becomes an anchor; vertical offset beyond a dead zone maps to a smoothed
-    control value in [-1, 1] (positive = scroll up). Releasing the pose or losing the hand ends
-    scrolling immediately (enforced by the policy).
+    control value in [-1, 1] (positive = scroll up). Pose loss stops scrolling immediately.
+    A brief ambiguous pose keeps the original anchor so returning to neutral cannot reverse scroll.
 
   * pinch_pan (continuous): pinch (thumb tip on index tip) and move. Movement of the pinch point
     beyond ``pan_dead_zone`` starts panning; events carry cumulative, smoothed ``dx``/``dy`` (hand
@@ -26,6 +26,14 @@ Hand states come from landmarks.hand_state (pinch > open_palm/two_finger/point >
 fist/other), so swipe (open/relaxed), scroll (two_finger) and pinch gestures are mutually
 exclusive by pose. A relaxed, partially curled hand swipes like an open palm (relaxed_swipe).
 
+With ``finger_motion`` (desktop camera), scrolling is done with the fingers while the wrist stays
+still: a quick vertical flick of any finger(s) relative to their bases starts scrolling (flick up =
+scroll down, flick down = scroll up) and holding the fingers there keeps it going at a steady speed.
+As soon as the fingers start coming back (by finger_return_margin / finger_return_ratio from their
+furthest point) scrolling stops. The fingers must then be still for finger_settle_ms before another
+flick counts, so the return movement can never start an opposite scroll. Hand loss, a pinch, or
+moving/rotating the whole hand also stops it. Swipes map opposite the stroke without a palm-facing rule.
+
 Distances are in hand units (see landmarks.py) and speeds use real timestamps measured over at
 least ``speed_span_ms``, so behaviour is independent of camera distance and frame rate. Frame-to-frame jumps faster than
 max_plausible_speed are tracking discontinuities and reset the motion history.
@@ -39,8 +47,14 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..config import KinematicConfig
-from ..landmarks import POSE_FIST, POSE_OPEN, POSE_PINCH, POSE_RELAXED, POSE_TWO, hand_scale, hand_state, palm_center, pinch_point
+from ..landmarks import (FINGERS, INDEX_MCP, INDEX_TIP, POSE_FIST, POSE_OPEN, POSE_OTHER, POSE_PINCH,
+                         POSE_POINT, POSE_RELAXED, POSE_TWO, THUMB_TIP, hand_scale, hand_state,
+                         palm_center, pinch_point)
 from .base import CONTINUOUS, DISCRETE, Candidate, Observation, Recognizer
+
+_PALM_POINTS = [0, 5, 9, 13, 17]
+_FINGER_BASES = [1, 5, 9, 13, 17]
+_FINGERTIPS = [4, 8, 12, 16, 20]
 
 
 @dataclass
@@ -56,6 +70,7 @@ class _Stroke:
     samples: int = 0
     open_samples: int = 0
     too_long: bool = False
+    tip: tuple[int, float, float, float, str] | None = None
 
 
 @dataclass
@@ -79,18 +94,45 @@ class _Pinch:
     path: list = None  # recent (t, offx, offy) of the smoothed pinch point
 
 
+@dataclass
+class _PoseControl:
+    pose: str
+    t0: int
+    x: float
+    y: float
+    scale: float
+    armed: bool = False
+    fired: bool = False
+
+
 class KinematicRecognizer(Recognizer):
     name = "kinematic"
     gestures = {"swipe_left": DISCRETE, "swipe_right": DISCRETE, "scroll": CONTINUOUS,
                 "pinch_pan": CONTINUOUS, "select": DISCRETE, "pause_toggle": DISCRETE}
 
-    def __init__(self, cfg: KinematicConfig, sensitivity: float = 1.0):
+    def __init__(self, cfg: KinematicConfig, sensitivity: float = 1.0, *, pose_controls: bool = False):
         self.cfg = cfg
         self.sensitivity = sensitivity
+        self.pose_controls = pose_controls
+        self._pose_control: _PoseControl | None = None
         self._hist: deque[tuple[int, float, float, float, str]] = deque()  # t, x, y, scale, pose
         self._stroke: _Stroke | None = None
         self._scroll_anchor: float | None = None
+        self._scroll_last_pose: int | None = None
         self._scroll_value = 0.0
+        self._finger_history: deque[tuple[int, np.ndarray, float, np.ndarray]] = deque()
+        self._hold: dict | None = None  # finger_motion scroll hold (see _finger_scroll)
+        self._hand_since: int | None = None  # finger_motion: hand continuously tracked since
+        self._block_dir = 0.0  # after a stop: flicks in this direction are ignored (the return movement)
+        self._block_until = 0
+        self._block_limit = 0
+        self._returning: dict | None = None  # the stopped hold whose fingers have not come back yet
+        # a closing fist is reserved for pause_toggle (palm, then fist) while that gesture is enabled;
+        # the worker keeps this in sync with the policy rules
+        self.reserve_fist = True
+        self.scroll_stop_reason: str | None = None  # why the last finger-scroll hold ended
+        self._rejection_t: int | None = None
+        self._now = 0
         self.last_pose: str | None = None
         self.last_speed = 0.0  # hand units / s, exposed for the policy's neutral check
         self.last_rejection: str | None = None  # why the last complete stroke was not a swipe
@@ -104,14 +146,18 @@ class KinematicRecognizer(Recognizer):
         self._grab_t: int | None = None  # fist onset of a valid grab; -1 = fist without valid palm phase
         self._grab_fired = False
 
+    def info(self) -> dict:
+        if self.pose_controls:
+            return {**super().info(), "name": "pose_controls", "finger_motion": False}
+        return {**super().info(), "finger_motion": bool(self.cfg.finger_motion)}
+
     def set_sensitivity(self, sensitivity: float) -> None:
         self.sensitivity = sensitivity
 
     def reset(self) -> None:
         self._hist.clear()
         self._stroke = None
-        self._scroll_anchor = None
-        self._scroll_value = 0.0
+        self._clear_scroll()
         self.last_pose = None
         self.last_speed = 0.0
         self._pinch = None
@@ -134,15 +180,23 @@ class KinematicRecognizer(Recognizer):
 
     # ------------------------------------------------------------------ main update
     def update(self, obs: Observation) -> list[Candidate]:
+        self._now = obs.t_ms
         if self._last_frame_t is not None and 0 < obs.t_ms - self._last_frame_t < 500:
             self._frame_ms = 0.9 * self._frame_ms + 0.1 * (obs.t_ms - self._last_frame_t)
         self._last_frame_t = obs.t_ms
         if obs.hand is None:
+            self._pose_control = None
             # short dropouts (<= max_gap_ms) keep the motion history so a stroke survives a
             # missed frame; longer losses drop it so a re-entering hand is never a swipe.
-            # Scrolling still stops immediately: the policy ends it on any hand loss.
-            self._scroll_anchor = None
-            self._scroll_value = 0.0
+            # Scrolling still stops immediately: the policy sends value 0 on any hand loss.
+            if self.cfg.finger_motion:
+                # keep a finger-scroll hold through a single missed frame (the policy resumes it within
+                # tracking_loss_ms); a longer loss ends it, so a returning hand never scrolls by itself
+                if not self._hist or obs.t_ms - self._hist[-1][0] > 100:
+                    self.stop_scroll("hand_lost")
+                    self._hand_since = None
+            else:
+                self._clear_scroll()
             # short dropouts keep pinch / palm-hold state; longer losses reset everything below
             if not self._hist or obs.t_ms - self._hist[-1][0] > self._gap_limit():
                 self._reset_keep_clock()
@@ -154,7 +208,11 @@ class KinematicRecognizer(Recognizer):
         cx, cy = palm_center(lm)
         c = self.cfg
         pinching = self._pinch is not None and self._pinch.off_since is None
-        pose = hand_state(lm, c.finger_extension_ratio, c.relaxed_extension_ratio, c.pinch_on_ratio, c.pinch_min_reach,
+        palm = self._palm_plane(lm) if c.finger_motion or self.pose_controls else None
+        if palm is not None:
+            scale = float(np.linalg.norm(lm[9] - lm[0]))
+        pose_lm = palm if palm is not None else lm
+        pose = hand_state(pose_lm, c.finger_extension_ratio, c.relaxed_extension_ratio, c.pinch_on_ratio, c.pinch_min_reach,
                           was_pinching=pinching, pinch_off=c.pinch_off_ratio)
         self.last_pose = pose
         self._hist.append((obs.t_ms, float(cx), float(cy), scale, pose))
@@ -165,6 +223,8 @@ class KinematicRecognizer(Recognizer):
             self._hist.clear()
             self._hist.append(last)
             self._stroke = None
+            self._clear_scroll()
+            self._pose_control = None
             self.last_speed = 0.0
         else:
             self.last_speed = self._smoothed_speed()
@@ -172,18 +232,69 @@ class KinematicRecognizer(Recognizer):
         while self._speeds and obs.t_ms - self._speeds[0][0] > self.cfg.history_ms:
             self._speeds.popleft()
 
-        out: list[Candidate] = []
-        swipe = self._segment_swipe(obs.t_ms, pose)
-        if swipe is not None:
-            out.append(swipe)
-        scroll = self._scroll(pose, cy, scale)
-        if scroll is not None:
-            out.append(scroll)
+        if self.pose_controls:
+            navigation = self._pose_navigation(obs.t_ms, pose, float(cx), float(cy), scale)
+            out = [navigation] if navigation is not None else []
+        else:
+            swipe = self._segment_swipe(obs.t_ms, pose, lm)
+            out = [swipe] if swipe is not None else []
+            if not c.finger_motion:
+                scroll = self._scroll(obs.t_ms, pose, cy, scale)
+            elif self._hold is None and (swipe is not None or self._moving_sideways(scale)):
+                # Don't use finger movement from a swipe to seed the next scroll.
+                self._finger_history.clear()
+                scroll = None
+            else:
+                scroll = self._finger_scroll(obs.t_ms, pose, lm, scale, palm)
+            if scroll is not None:
+                out.append(scroll)
         out.extend(self._pinch_gestures(obs.t_ms, pose, lm, scale))
         grab = self._pause_grab(obs.t_ms, pose)
         if grab is not None:
             out.append(grab)
         return out
+
+    def _pose_navigation(self, now: int, pose: str, x: float, y: float, scale: float) -> Candidate | None:
+        if pose not in (POSE_POINT, POSE_TWO):
+            self._pose_control = None
+            return None
+        control = self._pose_control
+        if control is None or control.pose != pose:
+            self._pose_control = _PoseControl(pose, now, x, y, scale)
+            return None
+        dx, dy = (x - control.x) / control.scale, (y - control.y) / control.scale
+        if not control.armed:
+            if np.hypot(dx, dy) > 0.18:
+                self._pose_control = _PoseControl(pose, now, x, y, scale)
+            elif now - control.t0 >= 200:
+                control.armed = True
+            return None
+        if pose == POSE_POINT:
+            if control.fired or abs(dx) < 0.9 / self.sensitivity or abs(dx) < 1.4 * abs(dy):
+                return None
+            control.fired = True
+            return Candidate("swipe_left" if dx > 0 else "swipe_right", DISCRETE, 0.95, margin=0.95)
+        amount = max(0.0, abs(dy) - self.cfg.scroll_dead_zone / self.sensitivity)
+        if not amount or abs(dy) < abs(dx):
+            return None
+        value = float(np.copysign(min(1.0, amount / self.cfg.scroll_full_scale), -dy))
+        return Candidate("scroll", CONTINUOUS, 0.95, margin=0.95, value=value)
+
+    @staticmethod
+    def _palm_plane(lm: np.ndarray) -> np.ndarray | None:
+        n = np.cross(lm[5] - lm[0], lm[17] - lm[0])
+        length = float(np.linalg.norm(n))
+        along = lm[9] - lm[0]
+        width = lm[17] - lm[5]
+        if length < 1e-6 or np.linalg.norm(along) < 1e-6:
+            return None
+        n /= length
+        along /= np.linalg.norm(along)
+        across = np.cross(along, n)
+        if np.dot(across, width) < 0:
+            across = -across
+        # Measure finger extension in the palm plane, including for edge-on hands.
+        return np.column_stack(((lm - lm[0]) @ across, (lm - lm[0]) @ along))
 
     # ------------------------------------------------------------------ speed estimates
     def _speed_between(self, a, b) -> float:
@@ -226,7 +337,7 @@ class KinematicRecognizer(Recognizer):
         return self._speed_between(start, last)
 
     # ------------------------------------------------------------------ swipe segmentation
-    def _segment_swipe(self, now: int, pose: str) -> Candidate | None:
+    def _segment_swipe(self, now: int, pose: str, lm: np.ndarray) -> Candidate | None:
         c = self.cfg
         sens = self.sensitivity
         v = self.last_speed
@@ -249,27 +360,69 @@ class KinematicRecognizer(Recognizer):
             else:
                 return None
         s = self._stroke
+        end = self._hist[-1]
+        ox = s.x0 if s.ox is None else s.ox
+        tip = s.tip
+        if tip is not None:
+            dx = tip[1] - ox
+            retreat = (tip[1] - end[1]) * np.sign(dx) / tip[3]
+            min_distance = c.swipe_min_distance / sens
+            if (abs(dx) / tip[3] >= min_distance and retreat >= 0.25 * min_distance):
+                # The return is a different motion. Do not let it erase the stroke's distance
+                # or inflate its peak speed, even when no sampled frame showed a full stop.
+                self._stroke = None
+                return self._classify(s, tip)
+        if tip is None or abs(end[1] - ox) > abs(tip[1] - ox):
+            s.tip = end
         if len(self._hist) >= 2:
             s.max_step = max(s.max_step, self._step(self._hist[-2], self._hist[-1]))
         if v > s.peak:
             s.peak, s.t_peak = v, now
         s.samples += 1
-        s.open_samples += self._swipe_pose(pose)
+        s.open_samples += self._swipe_pose(pose, lm, end[3])
         if now - s.t0 > c.swipe_max_duration_ms:
             s.too_long = True
         if v >= max(onset, c.swipe_end_ratio * s.peak):
             return None  # still moving
         # ---- stroke complete: classify it
         self._stroke = None
-        end = self._hist[-1]
         return self._classify(s, end)
 
     @staticmethod
     def _step(a, b) -> float:
         return float(np.hypot(b[1] - a[1], b[2] - a[2]) / ((a[3] + b[3]) / 2))
 
-    def _swipe_pose(self, pose: str) -> bool:
-        return pose == POSE_OPEN or (self.cfg.relaxed_swipe and pose == POSE_RELAXED)
+    def _swipe_pose(self, pose: str, lm: np.ndarray, scale: float) -> bool:
+        c = self.cfg
+        if pose == POSE_OPEN or (c.relaxed_swipe and pose == POSE_RELAXED):
+            return True
+        if not (c.finger_motion and c.relaxed_swipe):
+            return False
+        if (np.linalg.norm(lm[THUMB_TIP] - lm[INDEX_TIP]) < c.pinch_off_ratio * scale
+                and np.linalg.norm(lm[INDEX_TIP] - lm[INDEX_MCP]) >= c.pinch_min_reach * scale):
+            return False
+        # A finger can extend out of the palm plane. Check its depth as well, but
+        # don't count curled fingers whose tips point back toward their knuckles.
+        extended = [
+            np.dot(lm[pip] - lm[pip - 1], lm[tip] - lm[pip]) > 0
+            and np.linalg.norm(lm[tip] - lm[0]) > c.relaxed_extension_ratio * np.linalg.norm(lm[pip] - lm[0])
+            for pip, tip in FINGERS.values()
+        ]
+        return bool(extended[0] and sum(extended) >= 3)
+
+    def _moving_sideways(self, scale: float) -> bool:
+        s = self._stroke
+        if s is None or s.too_long:
+            return False
+        _, x, y, _, _ = self._hist[-1]
+        dx, dy = abs(x - s.x0), abs(y - s.y0)
+        return dx >= 0.5 * scale and dx >= self._swipe_dominance() * dy
+
+    def _swipe_dominance(self) -> float:
+        # Live scroll already requires a stationary palm, so moderately diagonal
+        # hand strokes can be accepted without competing with vertical scrolling.
+        ratio = self.cfg.swipe_dominance
+        return max(1.0, 0.8 * ratio) if self.cfg.finger_motion else ratio
 
     def _classify(self, s: _Stroke, end) -> Candidate | None:
         c = self.cfg
@@ -277,6 +430,7 @@ class KinematicRecognizer(Recognizer):
 
         def reject(reason: str) -> None:
             self.last_rejection = reason
+            self._rejection_t = self._now
             return None
 
         if s.too_long:
@@ -290,7 +444,8 @@ class KinematicRecognizer(Recognizer):
         dist = abs(dx)
         if dist < c.swipe_min_distance / sens:
             return reject("short")
-        if dist < c.swipe_dominance * abs(dy):
+        dominance = self._swipe_dominance()
+        if dist < dominance * abs(dy):
             return reject("not_horizontal")
         if s.peak < c.swipe_min_speed / sens:
             return reject("slow")
@@ -302,10 +457,13 @@ class KinematicRecognizer(Recognizer):
         if c.swipe_pre_ms and not self._started_from_rest(s.t0, s.x0, s.y0, scale, s.peak):
             return reject("no_rest_before")
         dist_score = min(1.0, dist / (1.5 * c.swipe_min_distance / sens))
-        dom_score = min(1.0, (dist / (abs(dy) + 1e-6)) / (2 * c.swipe_dominance))
+        dom_score = min(1.0, (dist / (abs(dy) + 1e-6)) / (2 * dominance))
         conf = float(0.6 + 0.4 * min(dist_score, dom_score))
-        self.last_rejection = None
         name = "swipe_left" if dx < 0 else "swipe_right"
+        if c.finger_motion:
+            name = "swipe_right" if dx < 0 else "swipe_left"
+        self.last_rejection = None
+        self._rejection_t = self._now
         return Candidate(name, DISCRETE, conf, margin=conf, meta={"motion_start": int(s.t0), "motion_peak": int(s.t_peak)})
 
     def _started_from_rest(self, t_start: float, x_start: float, y_start: float, scale: float, peak: float) -> bool:
@@ -328,20 +486,174 @@ class KinematicRecognizer(Recognizer):
         return not pre_speeds or max(pre_speeds) < c.swipe_pre_max_ratio * peak
 
     # ------------------------------------------------------------------ scroll
-    def _scroll(self, pose: str, cy: float, scale: float) -> Candidate | None:
+    def _clear_scroll(self) -> None:
+        self._pose_control = None
+        self._scroll_anchor = None
+        self._scroll_last_pose = None
+        self._scroll_value = 0.0
+        self._finger_history.clear()
+        if getattr(self, "_hold", None) is not None:
+            self.scroll_stop_reason = "reset"
+        self._hold = None
+        self._hand_since = None
+        # the return block (_returning / _block_*) deliberately survives resets: fingers held through a
+        # hand loss still come back later, and that return must not scroll the other way
+
+    def stop_scroll(self, reason: str) -> None:
+        """Pause / external stop: end any hold; a new flick (from still fingers) is needed afterwards."""
+        self._pose_control = None
+        h = self._hold
+        if h is not None:
+            self.scroll_stop_reason = reason
+            # the movement back to the start must never start an opposite scroll
+            # until the fingers are back near where the flick started (or 5 s pass): a return after a
+            # pause / hand loss / hand movement can come much later than the stop itself
+            self._block_dir = -h["direction"]
+            self._block_until = self._now + 5000
+            self._block_limit = self._now + 5000
+            self._returning = h
+        self._hold = None
+
+    def diagnostics(self) -> dict:
+        """Derived state for the practice preview (no landmarks)."""
+        d = {"pose": self.last_pose,
+             "stroke": "moving" if self._stroke is not None else "idle",
+             "swipe_rejection": self.last_rejection}
+        if self._rejection_t is not None:
+            d["swipe_result_age_ms"] = int(self._now - self._rejection_t)
+        if self.cfg.finger_motion:
+            blocked = self._now < self._block_until or self._hand_since is None or self._now - self._hand_since < self.cfg.finger_settle_ms
+            d["scroll"] = "hold" if self._hold is not None else ("settling" if blocked else "ready")
+            d["scroll_stop"] = self.scroll_stop_reason
+        return d
+
+    @staticmethod
+    def _palm_angle(lm: np.ndarray) -> float:
+        v = lm[9, :2] - lm[0, :2]
+        return float(np.degrees(np.arctan2(v[1], v[0])))
+
+    def _finger_scroll(self, now: int, pose: str, lm: np.ndarray, scale: float,
+                       palm: np.ndarray | None) -> Candidate | None:
         c = self.cfg
-        if pose != POSE_TWO:
-            self._scroll_anchor = None
-            self._scroll_value = 0.0
+        history = self._finger_history
+        if palm is None:
+            self.stop_scroll("hand_turned")
             return None
+        if pose == POSE_PINCH or (pose == POSE_FIST and self.reserve_fist) or scale <= 1e-6:
+            if self._hold is not None:
+                self.stop_scroll("pinch" if pose == POSE_PINCH else "fist")
+            history.clear()
+            return None
+        if self._hand_since is None:
+            self._hand_since = now
+        tips = (palm[_FINGERTIPS] - palm[_FINGER_BASES]) / scale
+        history.append((now, lm, scale, tips))
+        while len(history) > 1 and now - history[1][0] >= 75:
+            history.popleft()
+        start, prev, old_scale, previous_tips = history[0]
+
+        # ---- holding: keep scrolling while the flicked fingers stay displaced
+        h = self._hold
+        if h is not None:
+            raw = float(np.mean((tips[h["fingers"], 1] - h["base"][h["fingers"], 1]) * h["direction"]))
+            disp = h["disp"] = 0.5 * h["disp"] + 0.5 * raw  # smoothed: landmark jitter alone must not stop it
+            h["peak"] = max(h["peak"], disp)
+            back = max(c.finger_return_margin, c.finger_return_ratio * h["peak"])
+            cx, cy = palm_center(lm)
+            drift = float(np.hypot(cx - h["palm"][0], cy - h["palm"][1])) / scale
+            turn = abs((self._palm_angle(lm) - h["angle"] + 180.0) % 360.0 - 180.0)
+            reason = None
+            if disp <= h["peak"] - back:
+                reason = "returned"
+            elif drift > c.finger_max_palm_drift:
+                reason = "hand_moved"
+            elif turn > c.finger_max_palm_turn_deg:
+                reason = "hand_turned"
+            if reason is None:
+                return Candidate("scroll", CONTINUOUS, 0.95, margin=0.95, value=h["value"])
+            self.stop_scroll(reason)
+            return None
+
+        r = self._returning
+        if r is not None:
+            back = float(np.mean((tips[r["fingers"], 1] - r["base"][r["fingers"], 1]) * r["direction"]))
+            if back <= 0.35 * r["peak"] or now >= self._block_limit:
+                self._returning = None  # back near the start: unblock once the return movement has ended
+                self._block_until = min(self._block_until, now + c.finger_settle_ms)
+                self._block_limit = now + 1000
+        elapsed = (now - start) / 1000
+        if now - self._hand_since < c.finger_settle_ms or not 0.075 <= elapsed <= 0.18:
+            return None
+
+        # Reject translating or rotating the whole palm, not just moving the wrist.
+        mean_scale = (scale + old_scale) / 2
+        palm_delta = (lm[_PALM_POINTS] - prev[_PALM_POINTS]) / mean_scale
+        if np.max(np.linalg.norm(palm_delta[:, :2], axis=1)) > 0.22:
+            return None
+        if np.max(np.linalg.norm(palm_delta - palm_delta[0], axis=1)) > 0.18:
+            return None
+        across, along = (tips - previous_tips).T
+        speed = along / elapsed
+        flicked = (abs(along) >= 0.16) & (abs(along) > 1.4 * abs(across)) & (abs(speed) >= 2.3)
+        flicks = speed[flicked]
+        if self._block_dir and now < self._block_limit:
+            # still coming back from the last hold: extend the block while fingers move that way
+            if self._returning is None and np.any(speed * self._block_dir >= 0.5 * 2.3):
+                self._block_until = max(self._block_until, now + c.finger_settle_ms)
+            if now < self._block_until:
+                flicked &= speed * self._block_dir < 0
+                flicks = speed[flicked]
+        if not len(flicks) or (np.min(flicks) < 0 < np.max(flicks)):
+            return None
+        # Palm-relative motion decides whether this was a flick. Its actual
+        # vertical movement decides direction; a nearly sideways flick is ambiguous.
+        screen_offsets = np.array([points[_FINGERTIPS, 1] - points[_FINGER_BASES, 1]
+                                   for _, points, _, _ in history])
+        edge_frames = 2 if len(history) >= 4 else 1
+        screen_motion = (screen_offsets[-edge_frames:].mean(axis=0)
+                         - screen_offsets[:edge_frames].mean(axis=0))[flicked] / mean_scale
+        screen_delta = float(np.mean(screen_motion))
+        min_vertical = max(0.07, 0.2 * abs(float(np.mean(along[flicked]))))
+        if abs(screen_delta) < min_vertical or np.any(screen_motion * screen_delta < 0):
+            return None
+        strongest = float(flicks[np.argmax(abs(flicks))])
+        direction = 1.0 if strongest > 0 else -1.0
+        value = float(np.copysign(np.clip(abs(strongest) / 4.5, c.finger_hold_min_value, 1.0), screen_delta))
+        cx, cy = palm_center(lm)
+        start_disp = float(np.mean((tips[flicked, 1] - previous_tips[flicked, 1]) * direction))
+        self._hold = {"fingers": np.flatnonzero(flicked), "direction": direction, "base": previous_tips,
+                      "peak": start_disp, "disp": start_disp,
+                      "value": value, "palm": (float(cx), float(cy)), "angle": self._palm_angle(lm), "t0": now}
+        self.scroll_stop_reason = None
+        self._returning = None
+        self._block_dir = 0.0
+        return Candidate("scroll", CONTINUOUS, 0.95, margin=0.95, value=value)
+
+    def _scroll(self, now: int, pose: str, cy: float, scale: float) -> Candidate | None:
+        c = self.cfg
+        grace = min(150, max(80, 2.2 * self._frame_ms))
+        if self._scroll_last_pose is not None and now - self._scroll_last_pose > grace:
+            self._clear_scroll()
+        if pose != POSE_TWO:
+            if pose in (POSE_POINT, POSE_RELAXED, POSE_OTHER):
+                self._scroll_value = 0.0
+            else:
+                self._clear_scroll()
+            return None
+        self._scroll_last_pose = now
         if self._scroll_anchor is None:
             self._scroll_anchor = cy
         offset = (self._scroll_anchor - cy) / scale  # up = positive
         dead = c.scroll_dead_zone / self.sensitivity
         mag = max(0.0, abs(offset) - dead)
         target = float(np.clip(np.sign(offset) * mag / c.scroll_full_scale, -1.0, 1.0))
+        previous = self._scroll_value
+        if previous * target <= 0:
+            previous = 0.0
+            if abs(offset) < 1.35 * dead:
+                target = 0.0
         a = c.scroll_smoothing
-        self._scroll_value = (1 - a) * self._scroll_value + a * target
+        self._scroll_value = (1 - a) * previous + a * target
         if abs(self._scroll_value) < 1e-3:
             self._scroll_value = 0.0
         return Candidate("scroll", CONTINUOUS, 0.95, margin=0.95, value=self._scroll_value)

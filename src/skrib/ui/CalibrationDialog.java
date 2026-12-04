@@ -1,5 +1,6 @@
 package skrib.ui;
 
+import com.google.gson.JsonObject;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,9 @@ public final class CalibrationDialog {
   private final Label pose = new Label("Pose: -");
   private final ProgressBar swipeConf = new ProgressBar(0);
   private final ProgressBar scrollValue = new ProgressBar(0);
+  private final Label swipeStatus = new Label("Last swipe: -");
+  private final Label scrollStatus = new Label("Scroll: -");
+  private final Label policyStatus = new Label("");
   private final Map<String, Label> tasks = new LinkedHashMap<>();
   private Consumer<Protocol.Message> listener;
   private Consumer<GestureService.Status> statusListener;
@@ -91,13 +95,29 @@ public final class CalibrationDialog {
     live.addRow(1, hand, pose);
     live.addRow(2, new Label("Swipe confidence"), swipeConf);
     live.addRow(3, new Label("Scroll strength"), scrollValue);
+    // why a gesture did or did not happen: missed stroke vs. an event the policy held back
+    for (Label l : List.of(swipeStatus, scrollStatus, policyStatus)) {
+      l.setWrapText(true);
+      l.getStyleClass().add("muted");
+    }
+    live.add(swipeStatus, 0, 4, 2, 1);
+    live.add(scrollStatus, 0, 5, 2, 1);
+    live.add(policyStatus, 0, 6, 2, 1);
 
     VBox practice = new VBox(4);
-    for (String[] t : new String[][] {
-        {"swipe_left", "Swipe left: open palm, quick stroke to the left, then pause"},
-        {"swipe_right", "Swipe right: open palm, quick stroke to the right, then pause"},
-        {"scroll_up", "Scroll up: hold index + middle finger up, raise your hand a little"},
-        {"scroll_down", "Scroll down: same pose, lower your hand a little"}}) {
+    boolean poseControls = "pose_controls".equals(s.recognizer);
+    String[][] instructions = poseControls ? new String[][] {
+        {"swipe_left", "Point with your index finger, hold still, then slide your hand right"},
+        {"swipe_right", "Point with your index finger, hold still, then slide your hand left"},
+        {"scroll_up", "Hold up two fingers, pause briefly, then move your hand up to scroll up"},
+        {"scroll_down", "Hold up two fingers, pause briefly, then move your hand down to scroll down"}
+    } : new String[][] {
+        {"swipe_left", "Swipe left: move your relaxed hand left to right"},
+        {"swipe_right", "Swipe right: move your relaxed hand right to left"},
+        {"scroll_up", "Scroll up: flick your fingers down and hold them there; bring them back to stop"},
+        {"scroll_down", "Scroll down: flick your fingers up and hold them there; bring them back to stop"}
+    };
+    for (String[] t : instructions) {
       Label l = new Label("○  " + t[1]);
       tasks.put(t[0], l);
       practice.getChildren().add(l);
@@ -112,7 +132,9 @@ public final class CalibrationDialog {
         section("3. Which hand controls Skrib?"), hands, hint("Takes effect when you click Finish (engine restarts)."),
         section("4. Sensitivity"), sens, hint("Lower = fewer accidental triggers; higher = more responsive."),
         section("5. Practice"), practice,
-        hint("Tip: keep your whole hand in view, about an arm's length from the camera, in even light."));
+        hint(poseControls ? "Return your hand to center or lower your fingers to stop scrolling. "
+            + "Release the pointing pose before navigating again."
+            : "Keep your whole hand in view and your wrist still when scrolling. For a swipe, start with your hand briefly at rest."));
     root.setPadding(new Insets(12));
     root.setPrefWidth(560);
     d.getDialogPane().setContent(root);
@@ -165,6 +187,10 @@ public final class CalibrationDialog {
         }
         swipeConf.setProgress(swipe);
         scrollValue.setProgress(scroll);
+        String[] diag = describe(m.body().getAsJsonObject("recognizer"), m.body().getAsJsonObject("policy"));
+        swipeStatus.setText(diag[0]);
+        scrollStatus.setText(diag[1]);
+        policyStatus.setText(diag[2]);
       }
       case "status" -> camera.setText("Camera: " + m.str("state", "?").replace('_', ' '));
       case "gesture" -> {
@@ -179,6 +205,75 @@ public final class CalibrationDialog {
       }
       default -> { }
     }
+  }
+
+  /** Plain-language lines (last swipe, scroll state, policy state) from the worker's preview diagnostics. */
+  static String[] describe(JsonObject rec, JsonObject policy) {
+    String swipe = "Last swipe: -";
+    String scroll = "";
+    String pol = "";
+    if (rec != null) {
+      String rej = str(rec, "swipe_rejection");
+      boolean hasResult = rec.has("swipe_result_age_ms");
+      if ("moving".equals(str(rec, "stroke"))) {
+        swipe = "Swipe: stroke in progress…";
+      } else if (hasResult) {
+        String age = String.format(java.util.Locale.ROOT, "%.1f s ago", rec.get("swipe_result_age_ms").getAsLong() / 1000.0);
+        swipe = rej == null ? "Last swipe: recognised (" + age + ")" : "Last swipe: not counted, " + swipeReason(rej) + " (" + age + ")";
+      }
+      String sc = str(rec, "scroll");
+      if (sc != null) {
+        scroll = switch (sc) {
+          case "hold" -> "Scroll: scrolling while your fingers stay there";
+          case "settling" -> "Scroll: waiting for your fingers to come back and be still";
+          default -> "Scroll: ready, flick your fingers up or down";
+        };
+        String stop = str(rec, "scroll_stop");
+        if (stop != null && !"hold".equals(sc)) scroll += " (last stop: " + stopReason(stop) + ")";
+      }
+    }
+    if (policy != null) {
+      if (policy.has("paused") && policy.get("paused").getAsBoolean()) {
+        pol = "Gestures are paused (F8 resumes)";
+      } else if ("ACTIVE".equals(str(policy, "continuous"))) {
+        pol = "Scrolling: swipes are ignored until it stops";
+      } else if ("COOLDOWN".equals(str(policy, "discrete"))) {
+        pol = "Short pause after the last swipe";
+      } else if (policy.has("armed") && !policy.get("armed").getAsBoolean()) {
+        pol = "Hold your hand still for a moment before the next swipe";
+      }
+    }
+    return new String[] {swipe, scroll, pol};
+  }
+
+  private static String str(JsonObject o, String key) {
+    return o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : null;
+  }
+
+  static String swipeReason(String code) {
+    return switch (code) {
+      case "too_long" -> "the stroke took too long";
+      case "short" -> "the hand did not move far enough";
+      case "not_horizontal" -> "the movement was not sideways enough";
+      case "slow" -> "the movement was too slow";
+      case "discontinuity" -> "tracking jumped";
+      case "not_open_palm" -> "the hand was not open or relaxed";
+      case "no_rest_before" -> "the hand was not at rest before the stroke";
+      default -> code.replace('_', ' ');
+    };
+  }
+
+  static String stopReason(String code) {
+    return switch (code) {
+      case "returned" -> "fingers came back";
+      case "hand_moved" -> "the whole hand moved";
+      case "hand_turned" -> "the hand turned";
+      case "hand_lost" -> "hand out of view";
+      case "pinch" -> "pinch";
+      case "fist" -> "fist (reserved for palm, then fist)";
+      case "paused", "resumed" -> "gestures paused";
+      default -> code.replace('_', ' ');
+    };
   }
 
   private void done(String task) {

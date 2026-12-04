@@ -200,16 +200,29 @@ class Worker:
             elif ctype == "shutdown":
                 self.running = False
             elif ctype == "pause":
+                self._stop_recognizer_scroll("paused")
                 for ev in self.policy.pause():
                     self._send_event(ev)
                 self.status("paused", "gesture control paused")
             elif ctype == "resume":
+                self._stop_recognizer_scroll("resumed")  # a hold from before the pause never resumes by itself
                 self.policy.resume()
                 self.status("ready", "gesture control resumed")
             elif ctype == "preview":
                 self.preview = bool(cmd["enabled"])
             elif ctype == "configure":
                 self._configure(cmd["config"])
+
+    def _sync_recognizer(self) -> None:
+        """Tell the recognizer which policy rules are on (a fist is reserved only while pause_toggle is)."""
+        if self.recognizer is not None and hasattr(self.recognizer, "reserve_fist"):
+            rule = self.cfg.policy.rules.get("pause_toggle")
+            self.recognizer.reserve_fist = rule is not None and rule.enabled
+
+    def _stop_recognizer_scroll(self, reason: str) -> None:
+        stop = getattr(self.recognizer, "stop_scroll", None)
+        if stop is not None:
+            stop(reason)
 
     def _configure(self, partial: dict) -> None:
         restart_keys = {"camera", "tracker", "recognizer"} & set(partial)
@@ -222,12 +235,14 @@ class Worker:
             self.writer.send("error", code="bad_config", message=str(exc), fatal=False)
             return
         self.cfg = new_cfg
+        self._stop_recognizer_scroll("reconfigured")  # the policy reset below ends scrolling; don't restart it
         for ev in self.policy.reset():
             self._send_event(ev)
         self.policy.cfg = new_cfg.policy
         if self.recognizer is not None:
             if hasattr(self.recognizer, "cfg"):
                 self.recognizer.cfg = new_cfg.kinematic
+            self._sync_recognizer()
             self.recognizer.set_sensitivity(new_cfg.policy.sensitivity)
         log.info("configuration updated")
 
@@ -290,7 +305,13 @@ class Worker:
                    "candidates": [{"name": c.name, "confidence": round(c.confidence, 3), "value": round(c.value, 3)} for c in cands]}
         if hand is not None:
             cx, cy = palm_center(hand.landmarks)
-            payload.update(handedness=hand.handedness, score=round(hand.score, 3), pose=classify_pose(hand.landmarks), x=round(float(cx), 3), y=round(float(cy), 3))
+            # the pose the recognizer actually used (finger_motion measures it in the palm plane)
+            pose = getattr(self.recognizer, "last_pose", None) or classify_pose(hand.landmarks)
+            payload.update(handedness=hand.handedness, score=round(hand.score, 3), pose=pose, x=round(float(cx), 3), y=round(float(cy), 3))
+        diag = getattr(self.recognizer, "diagnostics", None)
+        if diag is not None:
+            payload["recognizer"] = diag()
+        payload["policy"] = self.policy.state()
         self.writer.send("preview", **payload)
 
     # ---------------------------------------------------------------- main loop
@@ -298,6 +319,7 @@ class Worker:
         self.input = input_provider
         try:
             self.recognizer = create(self.cfg)
+            self._sync_recognizer()
         except Exception as exc:  # model missing / incompatible
             log.error("recognizer init failed: %s", exc)
             self.writer.send("error", code="model_error", message=str(exc), fatal=True)

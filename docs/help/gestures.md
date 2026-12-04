@@ -15,15 +15,33 @@ gesture action has a keyboard equivalent (see [Keyboard shortcuts](help:shortcut
 
 ## Basic gestures
 
-- **Swipe left / right** with an open palm: next or previous item in the active context (note,
-  tab or list entry). Each swipe triggers once, and the return stroke is ignored.
-- **Two raised fingers held up or down**: scroll continuously. Scrolling stops as soon as your
-  fingers relax, your hand leaves the frame, or the context changes.
+- **Swipe left:** move your hand left to right. **Swipe right:** move your hand right to left.
+  Start at rest with a relaxed, open hand. Your palm can face whichever way feels natural.
+- **Scroll down:** flick your fingertips up and **hold them there**; the note keeps scrolling.
+  **Scroll up:** flick them down and hold. Bring your fingers back to stop; this never scrolls the
+  other way. Keep your wrist still; any finger or group of fingers works. To scroll again, wait a
+  moment with your fingers still, then flick again; you don't need to take your hand out of view.
+  Scrolling also stops when your hand leaves the camera view, when you move or turn your whole
+  hand, and when you pause gestures (F8). If *palm, then fist* is turned on, closing all fingers
+  into a fist is kept for pausing and doesn't scroll; flick fewer fingers instead.
 - **Pinch tap**: touch thumb and index finger, hold still for about a third of a second, then
   release. Opens the highlighted item in a list, the backlinks panel or the graph, like **Enter**.
   It does nothing in the editor.
 - **Pinch and drag**: pinch, hold still briefly, then move your hand to move the graph view. It
   works only in the graph; elsewhere the status bar says it has no effect there.
+
+## Alternative: Pose controls
+
+If swipes and flicks are hard to catch, go to *Settings*, open *Camera & engine*, and set
+*Recognizer* to `pose_controls`. In this mode:
+
+- **Scroll:** hold up your index and middle fingers and keep your hand still briefly. Move your
+  whole hand up or down to scroll in that direction. Return to the starting position or lower
+  your fingers to stop.
+- **Navigate:** hold up just your index finger and keep your hand still briefly. Slide right or
+  left to perform the profile's usual swipe action. Lower your finger before the next slide.
+
+Neither movement needs to be fast. Pinch gestures and the optional palm-then-fist still work.
 
 ## Profiles
 

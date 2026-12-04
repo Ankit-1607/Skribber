@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import skrib.settings.GestureProfile;
 import skrib.settings.Settings;
+import skrib.settings.SettingsValidator;
 import skrib.worker.WorkerConfigFactory;
 
 class GestureTest {
@@ -159,7 +160,46 @@ class GestureTest {
     Map<String, Object> policy = (Map<String, Object>) cfg.get("policy");
     Map<String, Map<String, Object>> rules = (Map<String, Map<String, Object>>) policy.get("rules");
     assertEquals(false, rules.get(Gestures.SCROLL).get("enabled"));
+    assertEquals(1, rules.get(Gestures.SCROLL).get("min_frames"));
+    assertEquals(0, rules.get(Gestures.SCROLL).get("min_ms"));
     assertEquals(1200, rules.get(Gestures.SWIPE_LEFT).get("cooldown_ms"));
     assertEquals(Map.of("kind", "kinematic"), cfg.get("recognizer"));
+    assertEquals(Map.of("finger_motion", true), cfg.get("kinematic"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void liveProfileChangeKeepsTheFingerMotionScrollRule() {
+    // regression: a settings change used to send the policy without the finger_motion scroll rule
+    Settings s = new Settings();
+    var rules = (Map<String, Map<String, Object>>) ((Map<String, Object>) WorkerConfigFactory.live(s.activeProfile(),
+        WorkerConfigFactory.fingerMotion(s, true)).get("policy")).get("rules");
+    assertEquals(1, rules.get(Gestures.SCROLL).get("min_frames"));
+    assertEquals(0, rules.get(Gestures.SCROLL).get("min_ms"));
+    var simulated = (Map<String, Map<String, Object>>) ((Map<String, Object>) WorkerConfigFactory.live(s.activeProfile(),
+        WorkerConfigFactory.fingerMotion(s, false)).get("policy")).get("rules");
+    assertFalse(simulated.get(Gestures.SCROLL).containsKey("min_ms"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void simulationKeepsLegacyScrollPolicy() {
+    var config = WorkerConfigFactory.startup(new Settings(), false);
+    var policy = (Map<String, Object>) config.get("policy");
+    var rules = (Map<String, Map<String, Object>>) policy.get("rules");
+    assertFalse(rules.get(Gestures.SCROLL).containsKey("min_ms"));
+    assertEquals(Map.of("finger_motion", false), config.get("kinematic"));
+  }
+
+  @Test
+  void poseControlsAreAcceptedAndLaunchedWithoutAModel() {
+    Settings s = new Settings();
+    s.recognizer = "pose_controls";
+    assertTrue(SettingsValidator.validate(s).isEmpty());
+    SettingsValidator.sanitize(s);
+    var config = WorkerConfigFactory.startup(s);
+    assertEquals(Map.of("kind", "pose_controls"), config.get("recognizer"));
+    assertFalse(config.containsKey("kinematic"));
+    assertFalse(WorkerConfigFactory.fingerMotion(s, true));
   }
 }

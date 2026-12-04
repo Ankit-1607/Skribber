@@ -56,6 +56,36 @@ class GestureDispatchTest {
   }
 
   @Test
+  void fingerHoldKeepsScrollingWithoutUpdatesWhileTelemetryArrivesAndStopsOnRelease() {
+    // finger_motion hold: the worker sends one start and then nothing while the value stays the same;
+    // only telemetry (every ~1 s) proves it is alive. Scrolling must continue for the whole hold.
+    Recorder r = new Recorder();
+    ScrollController sc = new ScrollController(900, false, 3000 * MS);
+    GestureDispatcher d = new GestureDispatcher(r, Runnable::run, sc, GestureProfile.work(), () -> 0L);
+    d.onEvent(ev(Gestures.SCROLL, GestureEvent.Phase.START, -0.6)); // flick up -> scroll down
+    double moved = 0;
+    for (long t = 16; t <= 5000; t += 16) {
+      if (t % 1000 < 16) sc.keepAlive(t * MS); // telemetry
+      moved += sc.step(t * MS);
+    }
+    assertTrue(sc.isActive(), "still scrolling after a 5 s hold");
+    assertTrue(moved < -2000, "kept moving down the whole time: " + moved);
+    d.onEvent(ev(Gestures.SCROLL, GestureEvent.Phase.UPDATE, 0.0)); // fingers came back
+    assertFalse(sc.isActive());
+    assertEquals(0.0, sc.step(5016 * MS));
+  }
+
+  @Test
+  void holdStopsWhenWorkerFallsSilent() {
+    ScrollController sc = new ScrollController(900, true, 3000 * MS);
+    sc.setTarget(0.6, 0);
+    sc.step(16 * MS);
+    assertTrue(sc.isActive());
+    assertEquals(0.0, sc.step(3100 * MS), "no messages for > 3 s: stop even without an end event");
+    assertFalse(sc.isActive());
+  }
+
+  @Test
   void stopArrivalIsRecordedForLatencyProbe() {
     Recorder r = new Recorder();
     ScrollController sc = new ScrollController(900, true, 3000 * MS);

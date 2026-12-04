@@ -26,20 +26,51 @@ frame rate (verified at 15, 30 and 60 fps).
 
 | gesture | how to do it | kind / phases | event fields | suggested action |
 |---|---|---|---|---|
-| `swipe_left` / `swipe_right` | Open or relaxed hand (≥ 3 loosely extended fingers including the index; fully open not required). A quick horizontal stroke of ≥ 1.6 hand units (÷ sensitivity) within 600 ms. Direction is the user's own left/right. | discrete, `trigger` | — | previous / next (note, tab, page) |
-| `scroll` | Two fingers up (index + middle, others curled), then move the hand up or down from where the pose started. | continuous, `start`/`update`/`end` | `value` ∈ [-1, 1], + = up | scroll the focused view |
+| `swipe_left` / `swipe_right` | With a relaxed, open hand, move left to right for Swipe Left or right to left for Swipe Right. No particular palm orientation is required. Use a quick, mostly horizontal stroke of ≥ 1.6 hand units (÷ sensitivity) within 600 ms. | discrete, `trigger` | — | next / previous (note, tab, page) |
+| `scroll` | Keep your wrist still. Flick any finger(s) up and hold them there to keep scrolling down, or down and hold to keep scrolling up. Bringing them back stops scrolling (never reverses it). Repeat without moving your hand out of view. | continuous, `start`/`update`/`end` | `value` ∈ [-1, 1], + = up | scroll the focused view |
 | `pinch_pan` | Pinch thumb and index, hold briefly still (~150 ms), then move. Release to stop. | continuous, `start`/`update`/`end` | `dx`, `dy` (cumulative hand units, +x right, +y down) | pan a canvas or graph |
 | `select` | Pinch, hold still ≥ 350 ms, release without moving. | discrete, `trigger` | — | open or activate the focused / hovered item (non-destructive) |
 | `pause_toggle` | Show a still open palm for ~1 s, then close it into a fist and hold the fist still ~0.4 s. | discrete, `trigger` | — | pause / resume gesture control (opt-in) |
 
 `pause_toggle` is still delivered while the worker is paused, so the user can resume hands-free.
 
+The desktop camera enables `kinematic.finger_motion`. Built-in simulations and standalone
+worker configs that omit this option use the legacy two-finger scroll and motion-named swipes.
+Finger scroll (`finger_motion`) is a small state machine in `KinematicRecognizer._finger_scroll`:
+
+1. **Flick**: fingertip movement relative to the finger bases of ≥ 0.16 hand units at ≥ 2.3 hand
+   units/s within 75–180 ms, mostly along the length of the palm, all flicked fingers the same
+   way, while the palm itself stays put (whole-hand motion and pinches are rejected). Measuring
+   along the palm instead of the webcam's vertical axis makes a tilted hand less likely to miss.
+   The fingertips' actual vertical movement sets the scroll direction. A flick with no clear
+   up/down movement is ignored instead of guessing. The hand must have been tracked for
+   `finger_settle_ms` (150 ms) first.
+2. **Hold**: the recognizer remembers the flicked fingers, the direction and their starting
+   offsets, and sends a steady `scroll` value (`finger_hold_min_value`…1, from the flick speed)
+   on every frame while they stay displaced. The policy forwards one `start`; the app keeps
+   scrolling (its watchdog is kept alive by telemetry).
+3. **Stop**: when the smoothed displacement falls back by `finger_return_margin` (0.12) or
+   `finger_return_ratio` (25 %) of the furthest travel, whichever is larger; also on hand loss
+   (> 100 ms), a pinch, a fist while `pause_toggle` is enabled, palm drift > 0.8 hand units,
+   palm rotation > 25°, pause / resume and reconfiguration. The policy sends value 0 at once.
+4. **No reversal**: after a stop, flicks in the opposite direction are ignored until the fingers
+   are back near where the flick started and have stopped moving that way for 150 ms (at most 5 s).
+   Same-direction flicks work straight away.
+
+The practice dialog shows the recognizer's state (`preview.recognizer`: last swipe rejection
+reason, scroll hold state and last stop reason) and the policy state (`preview.policy`). The
+synthetic benchmark below reports the legacy mode, not live camera accuracy for the new controls.
+
 ### Protections
 
 * **Swipe**:
+  * the live camera recognizer also checks finger extension in 3D so a relaxed hand can count
+    when fingers extend out of the palm plane; a swipe still needs a mostly horizontal hand stroke;
   * origin taken at rest 100 ms before onset (eased starts count);
-  * dominant horizontal direction (≥ 2× vertical);
+  * dominant horizontal direction (≥ 1.6× vertical in the default live camera mode;
+    ≥ 2× in legacy kinematic mode); finger motion from a swipe does not start a scroll;
   * minimum speed and maximum duration;
+  * a clear reversal after a full stroke ends the stroke at its furthest point, even when the camera did not sample a stop;
   * rest before the stroke (a pre-window speed check rejects the turnaround of an oscillation, which is how talking hands move);
   * plausibility limit (≤ 45 hand units/s);
   * a **discontinuity guard**: one frame step carrying > 80 % of the displacement is a tracking jump, not a swipe;
@@ -50,6 +81,8 @@ frame rate (verified at 15, 30 and 60 fps).
 * **Continuous**:
   * a time-based hold (`min_ms`) before `start`;
   * on release or hand loss an immediate stop (`scroll` value 0), with `end` after a short grace, so one dropped frame does not end and restart the gesture;
+  * in finger-motion mode, bringing the fingers back stops scrolling and is blocked from starting an opposite scroll (see above); pause, hand loss and whole-hand movement end a hold, and it never resumes by itself;
+  * in legacy two-finger mode, brief ambiguous finger poses pause scrolling without moving its neutral anchor;
   * a new continuous gesture ends the previous one first.
 * **Pinch**:
   * hysteresis (on < 0.35, off > 0.55 hand units);

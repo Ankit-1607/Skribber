@@ -30,6 +30,10 @@ remains available, and switching focus mode does not change the note.
 Notes are saved as HTML (`.html`) or plain text (`.txt`). Plain-text notes stay plain text: Skrib
 does not convert them or show rich formatting tools for them.
 
+When pasting Markdown text into HTML notes, fenced code blocks use a fixed-width font and
+preserve spaces, so diagrams stay aligned. Markdown links with web or email addresses become
+clickable links. Existing notes are not converted automatically.
+
 Unicode text, including accented letters, non-Latin scripts and emoji, is saved exactly as you
 type it (UTF-8). Supported emoji appear in color without an internet connection. Emoji not in
 the bundled set use the system font. Color artwork: Twemoji, by Twitter, Inc. and contributors,

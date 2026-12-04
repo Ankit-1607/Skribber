@@ -40,8 +40,8 @@ def to_user_view(raw: np.ndarray, raw_label: str, source_mirrored: bool) -> tupl
 
     Canonical output, independent of any preview setting:
       * ``label`` - the user's physical hand (``left`` / ``right``);
-      * coordinates in *user view* (like looking into a mirror): +x is the user's own right, so
-        "swipe left" always means a movement towards the user's left.
+      * coordinates in *user view* (like looking into a mirror): +x is the user's own right,
+        independent of how the recognizer names or maps the gesture.
 
     ``source_mirrored`` is True only when the camera/driver itself delivers mirrored frames.
     """

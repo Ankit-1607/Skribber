@@ -21,10 +21,10 @@ public final class Gestures {
   private static final Map<String, Info> ALL = new LinkedHashMap<>();
 
   static {
-    add(SWIPE_LEFT, "Swipe left", GestureAction.Kind.DISCRETE, "Open palm, quick horizontal stroke to the left");
-    add(SWIPE_RIGHT, "Swipe right", GestureAction.Kind.DISCRETE, "Open palm, quick horizontal stroke to the right");
-    add(SCROLL, "Two-finger scroll", GestureAction.Kind.CONTINUOUS,
-        "Hold index + middle finger up, then move the hand up/down from where you started");
+    add(SWIPE_LEFT, "Swipe left", GestureAction.Kind.DISCRETE, "Move a relaxed, open hand left to right");
+    add(SWIPE_RIGHT, "Swipe right", GestureAction.Kind.DISCRETE, "Move a relaxed, open hand right to left");
+    add(SCROLL, "Flick and hold (scroll)", GestureAction.Kind.CONTINUOUS,
+        "Wrist still: flick fingers up and hold to scroll down, or down and hold to scroll up; bring them back to stop");
     add(PINCH_PAN, "Pinch and drag", GestureAction.Kind.CONTINUOUS,
         "Pinch thumb and index finger, hold still briefly, then move the hand to pan (graph only)");
     add(SELECT, "Pinch tap (select)", GestureAction.Kind.DISCRETE,

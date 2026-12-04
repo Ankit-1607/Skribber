@@ -33,7 +33,7 @@ wrong-version and out-of-order messages.
 | `status` | `state`, `detail` | `state` ∈ `starting`, `ready`, `paused`, `camera_unavailable`, `camera_lost`, `hand_detected`, `hand_lost`, `model_error`, `stopping` |
 | `gesture` | `gesture`, `phase`, `value`, `confidence`; additive: `dx`, `dy` (pinch_pan), `t_frame`, `lat` | `phase` ∈ `trigger` (discrete, fires once), `start` / `update` / `end` (continuous). For `scroll`, `value` ∈ [-1, 1] (sign = direction). See *Gesture events* below. |
 | `telemetry` | `fps`, `hand`, `policy`, `process_ms_p50/p95`, `e2e_ms_p50/p95`, `events`, `uptime_ms`, plus input stats (`camera_frames`, `dropped_frames`, `detect_ms_p50/p95`, `camera_resolution`) | About 1 Hz. No images, no landmarks. |
-| `preview` | `hand`, `candidates[{name, confidence, value}]`, and if a hand is present: `handedness`, `score`, `pose`, `x`, `y` | Only while preview is enabled (diagnostics / calibration), ≤ 10 Hz. Derived values only, never frames. |
+| `preview` | `hand`, `candidates[{name, confidence, value}]`, `policy{discrete, continuous, armed, paused}`, optional `recognizer{pose, stroke, swipe_rejection, swipe_result_age_ms, scroll, scroll_stop}` (kinematic; `scroll`/`scroll_stop` only with finger_motion), and if a hand is present: `handedness`, `score`, `pose`, `x`, `y` | Only while preview is enabled (diagnostics / calibration), ≤ 10 Hz. Derived values only, never frames. |
 | `error` | `code`, `message`, `fatal` | Codes: `bad_command`, `bad_config`, `restart_required`, `model_error`. `fatal: true` is followed by exit. |
 | `pong` | `id` | Reply to `ping`. |
 | `bye` | `reason` | Last message before a clean exit. |

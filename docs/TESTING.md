@@ -36,13 +36,13 @@ interval, because absence cannot be awaited.
 CI (`.github/workflows/ci.yml`) runs the default Java build and the Python suite on
 `windows-latest` for every push and pull request.
 
-## Latest results (2026-12-24, Windows 11, JDK 21.0.7, CPython 3.12.16)
+## Latest results (2026-12-25, Windows 11, JDK 21.0.7, CPython 3.12.16)
 
 | Suite | Result |
 |---|---|
-| Java default (`mvnw -B verify`) | **152 tests, 0 failures, 0 errors, 0 skipped** |
-| Java with UI tests (`mvnw -B test -Pui-tests`) | **184 tests, 0 failures, 0 errors, 0 skipped** |
-| Python (`pytest`) | **172 passed**, 0 failed |
+| Java default (`mvnw -B verify`) | **163 tests, 0 failures, 0 errors, 0 skipped** |
+| Java with UI tests (`mvnw -B test -Pui-tests`) | **218 tests, 0 failures, 0 errors, 0 skipped** |
+| Python (`pytest`) | **220 passed**, 0 failed |
 | Gesture evaluation (synthetic) | all 20 targets met ([reports/gesture_eval_synthetic.md](reports/gesture_eval_synthetic.md)) |
 
 `EditorLayoutUiTest` was also run at Windows display scaling 100 %, 125 % and 150 %
@@ -75,7 +75,9 @@ test now waits for focus and retries the key press.
 
 Python tests (`gesture-worker/tests`) cover config validation, the protocol, handedness and hand
 selection, the kinematic recognizer (relaxed swipes, scroll, pinch-pan, select, pause toggle,
-rejections), the policy state machine (release grace, value-0 stop, pause passthrough), the worker
+rejections; finger-motion replays: flick → sustained hold → stop on return in both directions at
+15/30/60 fps and both hands, repeats without hand loss, fast return without reversal, 4 s hold,
+stop on hand loss / pause with no self-restart, swipe after scroll release), the policy state machine (release grace, value-0 stop, pause passthrough), the worker
 as a subprocess, and the ML tooling.
 
 ## Measured performance
@@ -89,9 +91,12 @@ as a subprocess, and the ML tooling.
 
 ## Not yet tested (honest gaps)
 
+- **Flick-and-hold scrolling and relaxed swipes on a real webcam**: the replay tests above use
+  synthetic landmarks with synthetic jitter. They show the logic is right, not that it works with a
+  real hand and camera; that needs G5, G5b, G5c, G12–G14 in REAL_CAMERA_CHECKS.md.
 - **Real camera**: no camera session was run during this upgrade. Recognition, handedness with a
   real hand, and the new pinch gestures are verified on synthetic landmarks and injected events
-  only. The manual checklist is [REAL_CAMERA_CHECKS.md](REAL_CAMERA_CHECKS.md) (H1–H6, G1–G11).
+  only. The manual checklist is [REAL_CAMERA_CHECKS.md](REAL_CAMERA_CHECKS.md) (H1–H6, G1–G14, including G5/G5b/G5c for flick-and-hold scrolling).
 - **End-to-end latency with a camera** (camera → visible action) is not measured; the app-side and
   worker-side parts are measured separately.
 - **Screen readers**: accessible texts are set on lists, tabs and the graph canvas, but no screen

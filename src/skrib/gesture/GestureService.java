@@ -44,6 +44,8 @@ public final class GestureService implements AutoCloseable {
   private final AtomicReference<Status> status = new AtomicReference<>(
       new Status(WorkerManager.State.STOPPED, "off", "off", false, false, null, null));
   private volatile Settings settings;
+  /** finger_motion setting the current worker was launched with (live config must match it). */
+  private volatile boolean workerFingerMotion;
   private volatile String simulateScenario = firstNonBlank(System.getProperty("skrib.simulate"), System.getenv("SKRIB_SIMULATE"));
 
   private static String firstNonBlank(String a, String b) {
@@ -109,7 +111,7 @@ public final class GestureService implements AutoCloseable {
     scroll.configure(newSettings.scrollMaxSpeedPx, newSettings.reducedMotion);
     GestureProfile p = newSettings.activeProfile();
     dispatcher.setProfile(p);
-    manager.send("configure", Map.of("config", WorkerConfigFactory.live(p)));
+    manager.send("configure", Map.of("config", WorkerConfigFactory.live(p, workerFingerMotion)));
     boolean restart = old.cameraIndex != newSettings.cameraIndex || old.mirrorCamera != newSettings.mirrorCamera
         || old.cameraSourceMirrored != newSettings.cameraSourceMirrored
         || !old.preferredHand.equals(newSettings.preferredHand) || !old.recognizer.equals(newSettings.recognizer)
@@ -130,17 +132,21 @@ public final class GestureService implements AutoCloseable {
         .orElseThrow(() -> new IllegalStateException(
             "no packaged worker and no Python found (see README: gesture setup)"));
     Path cfgFile = paths.workerDir().resolve("worker-config.json");
+    String scenario = simulateScenario;
+    boolean simulated = scenario != null && !scenario.isBlank();
+    workerFingerMotion = WorkerConfigFactory.fingerMotion(s, !simulated);
     try {
-      AtomicFiles.writeString(cfgFile, new GsonBuilder().setPrettyPrinting().create().toJson(WorkerConfigFactory.startup(s)));
+      AtomicFiles.writeString(cfgFile,
+          new GsonBuilder().setPrettyPrinting().create().toJson(WorkerConfigFactory.startup(s, !simulated)));
     } catch (IOException e) {
       throw new IllegalStateException("cannot write worker config: " + e.getMessage(), e);
     }
     List<String> cmd = new ArrayList<>(base.command());
     cmd.addAll(List.of("--config", cfgFile.toString(), "--session", Log.SESSION_ID, "--log-dir", paths.logsDir().toString()));
-    if (simulateScenario != null && !simulateScenario.isBlank()) {
-      cmd.addAll(List.of("--simulate", simulateScenario, "--loop"));
+    if (simulated) {
+      cmd.addAll(List.of("--simulate", scenario, "--loop"));
     }
-    return new WorkerLaunch.Spec(cmd, base.workDir(), base.description() + (simulateScenario != null ? " [simulated]" : ""));
+    return new WorkerLaunch.Spec(cmd, base.workDir(), base.description() + (simulated ? " [simulated]" : ""));
   }
 
   private void onWorkerState(WorkerManager.State s, String detail) {

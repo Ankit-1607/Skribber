@@ -75,7 +75,7 @@ class CameraSource(threading.Thread):
         self.cfg = cfg
         self.queue = queue
         self.on_status = on_status
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
         self._cap = None
         self.frames = 0
         self.failures = 0
@@ -83,7 +83,7 @@ class CameraSource(threading.Thread):
         self.actual: Optional[tuple[int, int, float]] = None
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def _open(self) -> bool:
         import cv2
@@ -111,7 +111,7 @@ class CameraSource(threading.Thread):
     def run(self) -> None:
         backoff = self.cfg.reconnect_initial_ms / 1000.0
         first = True
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             if self._cap is None:
                 if self._open():
                     log.info("camera %d opened: %s", self.cfg.index, self.actual)
@@ -122,7 +122,7 @@ class CameraSource(threading.Thread):
                     self.failures = 0
                 else:
                     self.on_status("camera_unavailable" if first else "camera_lost", f"cannot open camera {self.cfg.index}")
-                    self._stop.wait(backoff)
+                    self._stop_event.wait(backoff)
                     backoff = min(backoff * 2, self.cfg.reconnect_max_ms / 1000.0)
                     continue
             ok, image = self._cap.read()
@@ -134,7 +134,7 @@ class CameraSource(threading.Thread):
                     self._release()
                     self.on_status("camera_lost", "camera stopped delivering frames")
                 else:
-                    self._stop.wait(0.01)
+                    self._stop_event.wait(0.01)
                 continue
             self.failures = 0
             self.frames += 1

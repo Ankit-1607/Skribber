@@ -124,7 +124,8 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("input initialisation failed")
         writer.send("error", code="input_error", message=f"{type(exc).__name__}: {exc}", fatal=True)
         return 4
-    log.info("worker %s started (input=%s, recognizer=%s)", __version__, provider.kind, cfg.recognizer.kind)
+    log.info("worker %s started (input=%s, recognizer=%s, finger_motion=%s)", __version__, provider.kind, cfg.recognizer.kind,
+             cfg.kinematic.finger_motion if cfg.recognizer.kind == "kinematic" else "n/a")
     code = worker.run(provider)
     writer.close()
     return code

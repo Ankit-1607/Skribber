@@ -8,12 +8,14 @@ import os
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from skrib_ml import gesture_eval as ge
 from skrib_worker.config import ConfigError, WorkerConfig, from_dict
 from skrib_worker.landmarks import POSE_FIST, POSE_OPEN, POSE_PINCH, POSE_POINT, POSE_RELAXED, POSE_TWO, hand_state
 from skrib_worker.policy import GesturePolicy
+from skrib_worker.recognizers import create
 from skrib_worker.recognizers.base import CONTINUOUS, Candidate, Hand, Observation
 from skrib_worker.recognizers.kinematic import KinematicRecognizer
 from skrib_worker.simulate import BUILTIN, hand_template, run_scenario
@@ -24,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def run(segs, cfg: WorkerConfig | None = None, fps: float = 30.0, seed: int = 1, pause_at: int | None = None):
     cfg = cfg or WorkerConfig()
     segs = BUILTIN[segs] if isinstance(segs, str) else segs
-    rec = KinematicRecognizer(cfg.kinematic, cfg.policy.sensitivity)
+    rec = create(cfg)
     pol = GesturePolicy(cfg.policy)
     events = []
     for t, lm, _ in run_scenario(segs, fps=fps, seed=seed):
@@ -125,6 +127,337 @@ def test_return_stroke_does_not_fire_opposite_swipe():
     segs = swipe(1, "open_palm")[:2] + [S(type="hold", ms=120, pose="open_palm"),
                                         S(type="move", ms=400, pose="relaxed", to=[0.37, 0.5]), S(type="hold", ms=600, pose="relaxed")]
     assert names(run(segs), "trigger") == ["swipe_right"]
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("fps", [15.0, 30.0])
+def test_swipe_counts_when_hand_immediately_returns(direction, fps):
+    start = 0.5 - direction * 2.2 * 0.12 / 2
+    segs = swipe(direction, "open_palm")[:2] + [
+        S(type="move", ms=80, pose="open_palm", to=[start, 0.5]),
+        S(type="hold", ms=600, pose="open_palm"),
+    ]
+    assert names(run(segs, fps=fps), "trigger") == ["swipe_right" if direction > 0 else "swipe_left"]
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_scroll_does_not_reverse_when_pose_flickers_and_hand_recenters(direction):
+    active_y = 0.5 - direction * 0.14
+    segs = [
+        S(type="hold", ms=350, pose="two_finger", at=[0.5, 0.5]),
+        S(type="move", ms=300, pose="two_finger", to=[0.5, active_y]),
+        S(type="hold", ms=300, pose="two_finger"),
+        S(type="hold", ms=30, pose="point"),
+        S(type="move", ms=300, pose="two_finger", to=[0.5, 0.5]),
+    ]
+    values = [e.value * direction for _, e in run(segs) if e.gesture == "scroll" and e.phase == "update"]
+    assert any(value > 0.2 for value in values)
+    assert all(value >= 0 for value in values)
+
+
+def run_camera_mode(frames, handedness, rotation):
+    cfg = from_dict({"kinematic": {"finger_motion": True},
+                     "policy": {"rules": {"scroll": {"min_frames": 1, "min_ms": 0}}}})
+    rec = KinematicRecognizer(cfg.kinematic)
+    policy = GesturePolicy(cfg.policy)
+    events = []
+    for t, lm in frames:
+        hand = None
+        if lm is not None:
+            wrist = lm[0].copy()
+            local = lm - wrist
+            if handedness == "left":
+                local[:, 0] *= -1
+            hand = Hand(local @ rotation.T + wrist, handedness, 0.9)
+        events += [(t, e) for e in policy.update(t, hand is not None, rec.update(Observation(t, hand)), rec.last_speed)]
+    return events
+
+
+def run_tilted(segs, handedness, fps, rotation):
+    frames = ((t, lm) for t, lm, _ in run_scenario(segs, fps=fps, seed=3))
+    return run_camera_mode(frames, handedness, rotation)
+
+
+def finger_frames(gestures, total_ms, fps, fingers=(7, 8), gone=()):
+    """Open palm held still; each (t0, direction, flick_ms, hold_ms, return_ms) moves the fingertips
+    (landmarks ``fingers``) by 0.068 frame units (~0.57 hand units) and back. ``gone``: (t0, t1)
+    ranges without a hand."""
+    frames = []
+    for t, lm, _ in run_scenario([S(type="hold", ms=total_ms, pose="open_palm")], fps=fps, seed=3):
+        if any(a <= t < b for a, b in gone):
+            frames.append((t, None))
+            continue
+        for g in gestures:
+            t0, direction, flick, hold, back = g[:5]
+            moved = g[5] if len(g) > 5 else fingers
+            if t0 <= t < t0 + flick + hold + back + 1:
+                travel = np.interp(t - t0, [0, flick, flick + hold, flick + hold + back], [0, .068, .068, 0])
+                lm[list(moved), 1] += direction * travel
+        frames.append((t, lm))
+    return frames
+
+
+def scrolling(events):
+    """(t, value) intervals of active scrolling as the app sees them: start/update with a value
+    scrolls, value 0 or end stops."""
+    spans, cur = [], None
+    for t, e in events:
+        if e.gesture != "scroll":
+            continue
+        if e.phase in ("start", "update") and e.value:
+            if cur is None:
+                cur = [t, None, e.value]
+            elif np.sign(e.value) != np.sign(cur[2]):
+                spans.append(tuple(cur[:1] + [t] + cur[2:]))
+                cur = [t, None, e.value]
+        elif cur is not None:
+            cur[1] = t
+            spans.append(tuple(cur))
+            cur = None
+    if cur is not None:
+        spans.append(tuple(cur))
+    return spans
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("fps", [15, 30])
+def test_pose_controls_scroll_with_hand_displacement_and_stop_at_center(direction, fps):
+    cfg = from_dict({"recognizer": {"kind": "pose_controls"}})
+    center = [0.5, 0.5]
+    moved = [0.5, 0.5 - direction * 0.12]
+    segs = [S(type="hold", ms=400, pose="two_finger", at=center),
+            S(type="move", ms=550, pose="two_finger", to=moved),
+            S(type="hold", ms=700, pose="two_finger"),
+            S(type="move", ms=400, pose="two_finger", to=center),
+            S(type="hold", ms=350, pose="two_finger")]
+    events = run(segs, cfg, fps)
+    spans = scrolling(events)
+    assert len(spans) == 1, spans
+    start, stop, value = spans[0]
+    assert 400 < start < 1050 and stop is not None and 1650 <= stop <= 2050, spans
+    assert np.sign(value) == direction
+    assert not names(events, "trigger")
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_pose_controls_point_and_slide_once_without_fast_swipe(direction):
+    cfg = from_dict({"recognizer": {"kind": "pose_controls"}})
+    center = [0.5, 0.5]
+    segs = [S(type="hold", ms=400, pose="point", at=center),
+            S(type="move", ms=900, pose="point", to=[0.5 + direction * 0.16, 0.5]),
+            S(type="hold", ms=900, pose="point"),
+            S(type="move", ms=900, pose="point", to=[0.5 - direction * 0.16, 0.5]),
+            S(type="hold", ms=400, pose="open_palm")]
+    events = run(segs, cfg)
+    assert names(events, "trigger") == ["swipe_left" if direction > 0 else "swipe_right"]
+    assert not scrolling(events)
+
+
+def test_pose_controls_neither_flick_nor_open_palm_swipe_navigates():
+    cfg = from_dict({"recognizer": {"kind": "pose_controls"}})
+    assert not names(run(swipe(), cfg), "trigger")
+    rec = create(cfg)
+    assert all(not rec.update(Observation(t, Hand(lm, "right", 0.9)))
+               for t, lm in finger_frames([(300, -1, 120, 600, 250)], 1800, 30))
+
+
+def test_pose_controls_stop_on_tracking_loss_without_resuming_at_displaced_position():
+    cfg = from_dict({"recognizer": {"kind": "pose_controls"}})
+    moved = [0.5, 0.62]
+    segs = [S(type="hold", ms=400, pose="two_finger", at=[0.5, 0.5]),
+            S(type="move", ms=450, pose="two_finger", to=moved),
+            S(type="hold", ms=400, pose="two_finger"),
+            S(type="absent", ms=300),
+            S(type="hold", ms=700, pose="two_finger", at=moved)]
+    spans = scrolling(run(segs, cfg))
+    assert len(spans) == 1 and spans[0][1] is not None and 1220 <= spans[0][1] <= 1310, spans
+
+
+@pytest.mark.parametrize("handedness", ["left", "right"])
+@pytest.mark.parametrize("fps", [15, 30, 60])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_finger_flick_and_hold_scrolls_until_return_and_repeats(handedness, fps, direction):
+    # flick, hold ~0.9 s, come back; twice (index finger, then three fingers) without losing the hand
+    first = (300, direction, 120, 900, 300)
+    second = (2100, direction, 120, 900, 300, (11, 12, 15, 16, 19, 20))
+    events = run_camera_mode(finger_frames([first, second], 3800, fps), handedness, np.eye(3))
+    spans = scrolling(events)
+    assert len(spans) == 2, spans
+    for (t_start, t_stop, value), (t0, _, flick, hold, back, *_) in zip(spans, [first, second]):
+        # flick up (fingertips move up the image, direction -1) scrolls down (negative value)
+        assert np.sign(value) == direction and abs(value) >= 0.45
+        assert t0 < t_start <= t0 + flick + 150  # starts during / right after the flick
+        assert t_stop is not None
+        assert t_stop >= t0 + flick + hold  # kept scrolling through the whole hold
+        assert t_stop <= t0 + flick + hold + back  # stopped while coming back, not after
+    assert names(events, "trigger") == []
+
+
+@pytest.mark.parametrize("fps", [15, 30, 60])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_fast_return_stops_without_reversing(fps, direction):
+    events = run_camera_mode(finger_frames([(300, direction, 120, 600, 90)], 1800, fps), "right", np.eye(3))
+    spans = scrolling(events)
+    assert len(spans) == 1 and np.sign(spans[0][2]) == direction, spans
+    assert spans[0][1] is not None and spans[0][1] <= 300 + 120 + 600 + 90 + 70
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_hold_stops_on_hand_loss_and_returning_hand_does_not_scroll(direction):
+    # hand leaves during the hold and comes back with the fingers still displaced
+    frames = finger_frames([(300, direction, 120, 1600, 300)], 2600, 30, gone=[(800, 1100)])
+    events = run_camera_mode(frames, "right", np.eye(3))
+    spans = scrolling(events)
+    assert len(spans) == 1 and spans[0][1] is not None and 800 <= spans[0][1] <= 800 + 40, spans
+    assert any(e.gesture == "scroll" and e.phase == "end" for _, e in events)
+
+
+def test_scroll_stops_on_pause_and_does_not_resume_by_itself():
+    cfg = from_dict({"kinematic": {"finger_motion": True}, "policy": {"rules": {"scroll": {"min_frames": 1, "min_ms": 0}}}})
+    rec = KinematicRecognizer(cfg.kinematic)
+    policy = GesturePolicy(cfg.policy)
+    events, paused, resumed = [], False, False
+    for t, lm in finger_frames([(300, -1, 120, 1500, 300)], 2400, 30):
+        if t >= 700 and not paused:  # the user presses F8 / the app sends "pause", then "resume" a bit later
+            paused = True
+            rec.stop_scroll("paused")
+            events += [(t, e) for e in policy.pause()]
+        if t >= 1000 and not resumed:
+            resumed = True
+            rec.stop_scroll("resumed")
+            policy.resume()
+        events += [(t, e) for e in policy.update(t, True, rec.update(Observation(t, Hand(lm, "right", 0.9))), rec.last_speed)]
+    spans = scrolling(events)
+    assert len(spans) == 1 and spans[0][1] is not None and spans[0][1] < 740, spans
+
+
+def test_long_hold_keeps_scrolling():
+    events = run_camera_mode(finger_frames([(300, 1, 120, 4000, 300)], 5200, 30), "right", np.eye(3))
+    spans = scrolling(events)
+    assert len(spans) == 1 and spans[0][1] >= 300 + 120 + 4000, spans
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_swipe_works_after_scroll_release(direction):
+    frames = finger_frames([(300, direction, 120, 500, 300)], 1700, 30)
+    tail = [(t + 1700, lm) for t, lm, _ in run_scenario(swipe(-1), fps=30, seed=4)]
+    events = run_camera_mode(frames + tail, "right", np.eye(3))
+    assert len(scrolling(events)) == 1
+    assert names(events, "trigger") == ["swipe_right"]  # right-to-left hand movement -> swipe_right
+
+
+@pytest.mark.parametrize("handedness", ["left", "right"])
+@pytest.mark.parametrize("fps", [15, 30, 60])
+@pytest.mark.parametrize("motion", [-1, 1])
+def test_relaxed_camera_swipe_does_not_depend_on_palm_facing(handedness, fps, motion):
+    ang = motion * np.deg2rad(65)
+    c, s = np.cos(ang), np.sin(ang)
+    rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    segs = swipe(motion, "relaxed", units=2.6)
+    for facing in (rotation, rotation.T, np.eye(3)):
+        events = run_tilted(segs, handedness, fps, facing)
+        assert names(events) == ["swipe_left" if motion > 0 else "swipe_right"]
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+@pytest.mark.parametrize("axis", ["pitch", "roll"])
+def test_tilted_finger_flick_holds_and_stops_without_reversing(axis, direction):
+    a = np.deg2rad(70)
+    c, s = np.cos(a), np.sin(a)
+    rotation = (np.array([[1, 0, 0], [0, c, -s], [0, s, c]]) if axis == "pitch"
+                else np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]))
+    frames = finger_frames([(300, direction, 120, 600, 250)], 1800, 30)
+    spans = scrolling(run_camera_mode(frames, "right", rotation))
+    assert len(spans) == 1, spans
+    start, stop, value = spans[0]
+    assert start <= 570 and 1020 <= stop <= 1270
+    assert np.sign(value) == direction
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_sideways_palm_scroll_follows_fingertip_vertical_direction(direction):
+    a = np.deg2rad(80)
+    c, s = np.cos(a), np.sin(a)
+    roll = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    frames = finger_frames([(300, -direction, 120, 600, 250)], 1800, 30, fingers=(19, 20))
+    for t, lm in frames:
+        # The flick follows the palm but arcs to the opposite side of screen vertical.
+        travel = np.interp(t, [300, 420, 1020, 1270], [0, .05, .05, 0])
+        lm[[19, 20]] += direction * travel * roll[1]
+    spans = scrolling(run_camera_mode(frames, "right", roll))
+    assert len(spans) == 1, spans
+    start, stop, value = spans[0]
+    assert 300 < start <= 570 and stop is not None and 1020 <= stop <= 1270, spans
+    assert np.sign(value) == direction
+
+
+def test_flick_with_no_vertical_direction_does_not_scroll():
+    roll = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    frames = finger_frames([(300, -1, 120, 600, 250)], 1800, 30)
+    assert not scrolling(run_camera_mode(frames, "right", roll))
+
+
+@pytest.mark.parametrize("motion", [-1, 1])
+def test_mostly_sideways_camera_swipe_counts_without_starting_scroll(motion):
+    segs = swipe(motion, "open_palm", units=2.6)
+    segs[1]["to"][1] += 0.18
+    events = run_tilted(segs, "right", 30, np.eye(3))
+    assert names(events, "trigger") == ["swipe_left" if motion > 0 else "swipe_right"]
+    assert not scrolling(events)
+
+
+def test_mostly_vertical_hand_stroke_is_neither_swipe_nor_scroll():
+    segs = swipe(1, "open_palm", units=1.5)
+    segs[1]["to"][1] += 0.30
+    assert not run_tilted(segs, "right", 30, np.eye(3))
+
+
+def test_fingers_moving_at_end_of_swipe_do_not_start_scroll():
+    frames = []
+    for t, lm, _ in run_scenario(swipe(1, "open_palm", units=2.6), fps=30, seed=3):
+        lm[[19, 20], 1] -= np.interp(t, [730, 810, 900, 1300], [0, .068, .068, 0])
+        frames.append((t, lm))
+    events = run_camera_mode(frames, "right", np.eye(3))
+    assert names(events, "trigger") == ["swipe_left"]
+    assert not scrolling(events)
+
+
+@pytest.mark.parametrize("motion", [-1, 1])
+def test_swipe_counts_when_open_fingers_are_foreshortened(motion):
+    a = np.deg2rad(95)
+    c, s = np.cos(a), np.sin(a)
+    pitch = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    frames = []
+    for t, lm, _ in run_scenario(swipe(motion, "relaxed", units=2.6), fps=30, seed=3):
+        for base in (5, 9, 13, 17):
+            tips = slice(base + 1, base + 4)
+            lm[tips] = (lm[tips] - lm[base]) @ pitch.T + lm[base]
+        frames.append((t, lm))
+    events = run_camera_mode(frames, "right", np.eye(3))
+    assert names(events, "trigger") == ["swipe_left" if motion > 0 else "swipe_right"]
+    assert not scrolling(events)
+
+
+@pytest.mark.parametrize("pose", ["fist", "point", "pinch"])
+def test_tilted_non_swipe_poses_still_do_not_swipe(pose):
+    a = np.deg2rad(70)
+    c, s = np.cos(a), np.sin(a)
+    pitch = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    events = run_tilted(swipe(1, pose, units=2.6), "right", 30, pitch)
+    assert not any(name.startswith("swipe_") for name in names(events, "trigger"))
+
+
+def test_whole_hand_motion_does_not_scroll_or_block_next_swipe():
+    segs = [S(type="hold", ms=350, pose="open_palm", at=[0.6, 0.6]),
+            S(type="move", ms=380, pose="open_palm", to=[0.6, 0.4]),
+            S(type="hold", ms=350, pose="open_palm")]
+    events = run_tilted(segs + swipe(-1), "right", 30, np.eye(3))
+    assert names(events) == ["swipe_right"]
+
+
+@pytest.mark.parametrize("gesture,phase", [("select", "trigger"), ("pinch_pan", "start"), ("pause_toggle", "trigger")])
+def test_camera_mode_keeps_existing_gestures(gesture, phase):
+    assert names(run_tilted(BUILTIN[gesture], "right", 30, np.eye(3)), phase) == [gesture]
 
 
 def test_conversational_movement_has_few_false_swipes():

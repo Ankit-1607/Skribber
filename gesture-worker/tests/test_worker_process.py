@@ -131,3 +131,33 @@ def test_self_test_reports_ok():
     if not report["ok"]:
         pytest.skip(f"runtime incomplete: {report}")
     assert out.returncode == 0
+
+
+def test_preview_shows_recognizer_diagnostics_and_policy_state(tmp_path):
+    """The practice preview must be able to tell a missed stroke from an event the policy held back."""
+    cfg = tmp_path / "cfg.json"
+    cfg.write_text(json.dumps({"kinematic": {"finger_motion": True}}), encoding="utf-8")
+    p = start("--config", str(cfg), "--simulate", "idle", "--loop")
+    hello, preview = None, None
+    deadline = time.monotonic() + 30
+    for line in p.stdout:
+        msg = json.loads(line)
+        if msg["type"] == "hello":
+            hello = msg
+            p.stdin.write('{"type":"preview","enabled":true}\n')
+            p.stdin.flush()
+        elif msg["type"] == "preview" and msg.get("hand"):
+            preview = msg
+            p.stdin.write('{"type":"shutdown"}\n')
+            p.stdin.flush()
+        if msg["type"] == "bye" or time.monotonic() > deadline:
+            break
+    p.stdin.close()
+    p.wait(timeout=10)
+    assert hello["recognizer"]["finger_motion"] is True
+    assert preview is not None
+    diag = preview["recognizer"]
+    assert diag["scroll"] in ("settling", "ready", "hold")
+    assert "swipe_rejection" in diag and "stroke" in diag
+    assert set(preview["policy"]) >= {"discrete", "continuous", "armed", "paused"}
+    assert "landmarks" not in json.dumps(preview)

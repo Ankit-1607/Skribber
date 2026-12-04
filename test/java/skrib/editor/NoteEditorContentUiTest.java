@@ -71,6 +71,61 @@ class NoteEditorContentUiTest extends EditorFixture {
   }
 
   @Test
+  void multilinePasteKeepsLineBreaksWhenClipboardHtmlIsFlat() throws Exception {
+    load("", NoteEditor.Kind.HTML);
+    String plain = "# Heading\r\n\r\nSome text & <literal>\r\nLast line";
+    pasteRich("<div><span># Heading\r\n\r\nSome text &amp; &lt;literal&gt;\r\nLast line</span></div>", plain);
+    assertEquals("# Heading\n\nSome text & <literal>\nLast line",
+        ((String) js("document.querySelector('#doc').innerText")).stripTrailing());
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals("", serialize());
+  }
+
+  @Test
+  void markdownPasteKeepsBoxDrawingAlignedAndCreatesSafeLinks() throws Exception {
+    load("", NoteEditor.Kind.HTML);
+    String diagram = "┌──────┐   ┌──────┐\n│ One  │   │ Two  │\n└──────┘   └──────┘";
+    String plain = "```\n" + diagram + "\n```\n\n[The topic](https://example.com/topic) and [not a link](javascript:bad)";
+    pasteRich("", plain);
+    assertEquals(diagram, js("document.querySelector('#doc pre code')?.textContent"));
+    assertEquals("pre", js("getComputedStyle(document.querySelector('#doc pre')).whiteSpace"));
+    assertEquals("https://example.com/topic", js("document.querySelector('#doc a')?.getAttribute('href')"));
+    assertEquals("The topic", js("document.querySelector('#doc a')?.textContent"));
+    assertEquals(1, ((Number) js("document.querySelectorAll('#doc a').length")).intValue());
+    assertTrue(serialize().contains("[not a link](javascript:bad)"));
+    runFx(() -> ed.command(EditorCommand.UNDO));
+    assertEquals("", serialize());
+  }
+
+  @Test
+  void multilinePasteWithParagraphsKeepsRichFormatting() throws Exception {
+    load("", NoteEditor.Kind.HTML);
+    pasteRich("<p><b>Heading</b></p><p><i>Next line</i></p>", "Heading\n\nNext line");
+    assertTrue(Boolean.TRUE.equals(js("""
+        (() => {
+          const doc = document.querySelector('#doc');
+          const styled = [...doc.querySelectorAll('*')];
+          return styled.some(e => e.textContent === 'Heading' && Number(getComputedStyle(e).fontWeight) >= 600)
+            && styled.some(e => e.textContent === 'Next line' && getComputedStyle(e).fontStyle === 'italic');
+        })()
+        """)), serialize());
+    assertTrue(((String) js("document.querySelector('#doc').innerText")).stripTrailing().matches("Heading\\n+Next line"));
+  }
+
+  private void pasteRich(String html, String plain) {
+    runFx(() -> ed.focusEditor());
+    js("""
+        ((rich, plain) => {
+          const event = new Event('paste', {bubbles: true, cancelable: true});
+          Object.defineProperty(event, 'clipboardData', {value: {
+            getData: type => type === 'text/html' ? rich : type === 'text/plain' ? plain : ''
+          }});
+          document.querySelector('#doc').dispatchEvent(event);
+        })(%s, %s)
+        """.formatted(GSON.toJson(html), GSON.toJson(plain)));
+  }
+
+  @Test
   void unicodeEmojiRtlAndCombiningSurviveEditing() throws Exception {
     String[] samples = {"e\u0301 cafe\u0301", "مرحبا بالعالم", "שלום עולם", "漢字かなカナ한국어",
         "👨‍👩‍👧‍👦", "👍🏽", "🇩🇪🇮🇳", "🏳️‍🌈", "Z̤͔ͧ̑̓"};

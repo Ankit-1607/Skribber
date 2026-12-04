@@ -12,8 +12,8 @@ __all__ = ["create", "Recognizer", "Candidate", "Hand", "Observation", "DISCRETE
 
 def create(cfg: WorkerConfig) -> Recognizer:
     kind = cfg.recognizer.kind
-    if kind == "kinematic":
-        return KinematicRecognizer(cfg.kinematic, cfg.policy.sensitivity)
+    if kind in ("kinematic", "pose_controls"):
+        return KinematicRecognizer(cfg.kinematic, cfg.policy.sensitivity, pose_controls=kind == "pose_controls")
     bundle = load_bundle(cfg.recognizer.model_path)
     if kind == "temporal":
         from .temporal import TemporalRecognizer
