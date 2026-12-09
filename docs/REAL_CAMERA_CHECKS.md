@@ -61,6 +61,8 @@ pass counts, not just pass/fail. Synthetic expectations: docs/reports/gesture_ev
 | G15 | Repeat G1 and G5 with the hand upright, rolled sideways, and tilted toward the camera. Keep the whole hand in view and hold each angle steady during the gesture. | Record starts, misses, direction, and stops separately for each angle and gesture. Scroll should hold and stop without reversing; swipes should still require a sideways stroke. |
 | G16 | Select `pose_controls` under *Settings › Camera & engine*. In a long note, hold index and middle fingers still for a moment, then move the hand up or down. Return to center, lower your fingers, and try losing tracking mid-scroll. | Scroll follows the direction of hand movement and stops at center, release or tracking loss. Record results for each direction and angle. |
 | G17 | With `pose_controls` and the Work profile active, hold just the index finger still briefly, then slide left or right slowly. Keep pointing as you return, then release and repeat. | Exactly one navigation per slide, none on the return and no scrolling. Open-palm swipes and ordinary finger flicks do not trigger navigation. |
+| G18 | With `kinematic`, flick and hold to scroll. Bring your fingers partway back until scrolling stops. Hold them still briefly, then flick in the opposite direction without taking your hand out of view. Repeat starting in both directions. | The return only stops scrolling. The new flick starts scrolling the other way. |
+| G19 | With `kinematic` and Work active, focus a note that isn't last in the vault. Make a quick rightward swipe, ease back slightly at the end, and repeat from rest after the cooldown. | One Next note action per swipe, none on the return. |
 
 ### Gesture results log
 

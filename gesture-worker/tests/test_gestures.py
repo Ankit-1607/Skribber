@@ -303,6 +303,28 @@ def test_fast_return_stops_without_reversing(fps, direction):
 
 
 @pytest.mark.parametrize("direction", [-1, 1])
+def test_partial_return_then_new_opposite_flick_without_leaving_view(direction):
+    frames = finger_frames([], 2400, 30, fingers=(19, 20))
+    for t, lm in frames:
+        travel = np.interp(t, [300, 420, 900, 1080, 1500, 1620, 2050, 2250],
+                           [0, .085, .085, .040, .040, -.045, -.045, .040])
+        lm[[19, 20], 1] += direction * travel
+    spans = scrolling(run_camera_mode(frames, "right", np.eye(3)))
+    assert len(spans) == 2, spans
+    first, second = spans
+    assert first[1] is not None and 900 <= first[1] <= 1200
+    assert 1500 <= second[0] <= 1710
+    assert [np.sign(span[2]) for span in spans] == [direction, -direction]
+
+
+def test_next_note_uses_furthest_point_when_swipe_eases_back():
+    segs = swipe(1, "relaxed", units=1.7, ms=300)
+    segs[2:2] = [S(type="move", ms=110, pose="relaxed", to=[segs[1]["to"][0] - .040, 0.5])]
+    events = run_tilted(segs, "right", 15, np.eye(3))
+    assert names(events, "trigger") == ["swipe_left"]
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
 def test_hold_stops_on_hand_loss_and_returning_hand_does_not_scroll(direction):
     # hand leaves during the hold and comes back with the fingers still displaced
     frames = finger_frames([(300, direction, 120, 1600, 300)], 2600, 30, gone=[(800, 1100)])

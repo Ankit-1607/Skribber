@@ -20,7 +20,8 @@ gesture action has a keyboard equivalent (see [Keyboard shortcuts](help:shortcut
 - **Scroll down:** flick your fingertips up and **hold them there**; the note keeps scrolling.
   **Scroll up:** flick them down and hold. Bring your fingers back to stop; this never scrolls the
   other way. Keep your wrist still; any finger or group of fingers works. To scroll again, wait a
-  moment with your fingers still, then flick again; you don't need to take your hand out of view.
+  moment with your fingers still, then flick again in either direction; you can pause partway
+  back once scrolling stops, and you don't need to take your hand out of view.
   Scrolling also stops when your hand leaves the camera view, when you move or turn your whole
   hand, and when you pause gestures (F8). If *palm, then fist* is turned on, closing all fingers
   into a fist is kept for pausing and doesn't scroll; flick fewer fingers instead.

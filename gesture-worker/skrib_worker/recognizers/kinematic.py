@@ -127,6 +127,7 @@ class KinematicRecognizer(Recognizer):
         self._block_until = 0
         self._block_limit = 0
         self._returning: dict | None = None  # the stopped hold whose fingers have not come back yet
+        self._return_still_since: int | None = None
         # a closing fist is reserved for pause_toggle (palm, then fist) while that gesture is enabled;
         # the worker keeps this in sync with the policy rules
         self.reserve_fist = True
@@ -186,6 +187,7 @@ class KinematicRecognizer(Recognizer):
         self._last_frame_t = obs.t_ms
         if obs.hand is None:
             self._pose_control = None
+            self._return_still_since = None
             # short dropouts (<= max_gap_ms) keep the motion history so a stroke survives a
             # missed frame; longer losses drop it so a re-entering hand is never a swipe.
             # Scrolling still stops immediately: the policy sends value 0 on any hand loss.
@@ -386,7 +388,7 @@ class KinematicRecognizer(Recognizer):
             return None  # still moving
         # ---- stroke complete: classify it
         self._stroke = None
-        return self._classify(s, end)
+        return self._classify(s, s.tip if c.finger_motion else end)
 
     @staticmethod
     def _step(a, b) -> float:
@@ -488,6 +490,7 @@ class KinematicRecognizer(Recognizer):
     # ------------------------------------------------------------------ scroll
     def _clear_scroll(self) -> None:
         self._pose_control = None
+        self._return_still_since = None
         self._scroll_anchor = None
         self._scroll_last_pose = None
         self._scroll_value = 0.0
@@ -512,6 +515,7 @@ class KinematicRecognizer(Recognizer):
             self._block_until = self._now + 5000
             self._block_limit = self._now + 5000
             self._returning = h
+            self._return_still_since = None
         self._hold = None
 
     def diagnostics(self) -> dict:
@@ -538,10 +542,13 @@ class KinematicRecognizer(Recognizer):
         history = self._finger_history
         if palm is None:
             self.stop_scroll("hand_turned")
+            self._return_still_since = None
+            history.clear()
             return None
         if pose == POSE_PINCH or (pose == POSE_FIST and self.reserve_fist) or scale <= 1e-6:
             if self._hold is not None:
                 self.stop_scroll("pinch" if pose == POSE_PINCH else "fist")
+            self._return_still_since = None
             history.clear()
             return None
         if self._hand_since is None:
@@ -581,6 +588,21 @@ class KinematicRecognizer(Recognizer):
                 self._returning = None  # back near the start: unblock once the return movement has ended
                 self._block_until = min(self._block_until, now + c.finger_settle_ms)
                 self._block_limit = now + 1000
+            elif self.scroll_stop_reason == "returned" and now - start >= 75:
+                # A settled partial return is also a deliberate stop. Discard
+                # its motion history so it can't become the next flick.
+                samples = np.array([offsets[r["fingers"], 1] for _, _, _, offsets in history])
+                if np.max(np.ptp(samples, axis=0)) > c.finger_still_motion:
+                    self._return_still_since = None
+                elif self._return_still_since is None:
+                    self._return_still_since = start
+                if self._return_still_since is not None and now - self._return_still_since >= c.finger_settle_ms:
+                    self._returning = None
+                    self._block_dir = 0.0
+                    self._block_until = 0
+                    history.clear()
+                    history.append((now, lm, scale, tips))
+                    return None
         elapsed = (now - start) / 1000
         if now - self._hand_since < c.finger_settle_ms or not 0.075 <= elapsed <= 0.18:
             return None

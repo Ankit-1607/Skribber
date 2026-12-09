@@ -53,9 +53,9 @@ Finger scroll (`finger_motion`) is a small state machine in `KinematicRecognizer
    `finger_return_ratio` (25 %) of the furthest travel, whichever is larger; also on hand loss
    (> 100 ms), a pinch, a fist while `pause_toggle` is enabled, palm drift > 0.8 hand units,
    palm rotation > 25°, pause / resume and reconfiguration. The policy sends value 0 at once.
-4. **No reversal**: after a stop, flicks in the opposite direction are ignored until the fingers
-   are back near where the flick started and have stopped moving that way for 150 ms (at most 5 s).
-   Same-direction flicks work straight away.
+4. **No reversal**: the return motion itself never counts as an opposite flick. After a normal
+   return stops scrolling, hold your fingers still briefly (about 150 ms) and then flick in the
+   other direction. You can settle partway back; you do not need to leave the camera view.
 
 The practice dialog shows the recognizer's state (`preview.recognizer`: last swipe rejection
 reason, scroll hold state and last stop reason) and the policy state (`preview.policy`). The
@@ -71,6 +71,7 @@ synthetic benchmark below reports the legacy mode, not live camera accuracy for 
     ≥ 2× in legacy kinematic mode); finger motion from a swipe does not start a scroll;
   * minimum speed and maximum duration;
   * a clear reversal after a full stroke ends the stroke at its furthest point, even when the camera did not sample a stop;
+  * live-camera swipes also use the furthest point when the hand slows and eases back before the stroke ends;
   * rest before the stroke (a pre-window speed check rejects the turnaround of an oscillation, which is how talking hands move);
   * plausibility limit (≤ 45 hand units/s);
   * a **discontinuity guard**: one frame step carrying > 80 % of the displacement is a tracking jump, not a swipe;
