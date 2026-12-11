@@ -327,6 +327,10 @@ public final class NoteEditor extends StackPane {
     js("Skrib.insertInternalLink(" + GSON.toJson(raw) + ")");
   }
 
+  public boolean appendInternalLink(String raw) {
+    return ready.get() && !readOnly && Boolean.TRUE.equals(js("Skrib.appendInternalLink(" + GSON.toJson(raw) + ")"));
+  }
+
   public boolean reveal(String kind, String value) {
     return ready.get() && Boolean.TRUE.equals(js("Skrib.reveal(" + GSON.toJson(kind) + "," + GSON.toJson(value) + ")"));
   }

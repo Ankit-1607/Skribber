@@ -416,6 +416,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         .run(() -> graph.zoom(0.8)));
     reg(AppAction.of("graph.reset", "Graph: fit to window").category("Graph").enabledWhen(() -> graphVisible).gestureSafe()
         .run(() -> graph.reset()));
+    reg(AppAction.of("graph.toggleMode", "Graph: toggle local/global").category("Graph").enabledWhen(() -> graphVisible).gestureSafe()
+        .run(() -> graph.toggleMode()));
+    reg(AppAction.of("graph.center", "Graph: center selected node").category("Graph")
+        .enabledWhen(() -> graphVisible && graph.hasSelection()).gestureSafe().run(() -> graph.centerSelected()));
 
     // ---- help
     reg(AppAction.of("help.open", "Help").category("Help").shortcut(Shortcuts.HELP).run(this::showHelp));
@@ -1366,6 +1370,31 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       @Override public String vaultColor(String vaultId) {
         return workspace.byKey(vaultId).map(MainWindow.this::vaultColor).orElse("#888888");
       }
+      @Override public Map<String, skrib.graph.ForceLayout.Point> movedPositions() {
+        Map<String, skrib.graph.ForceLayout.Point> result = new HashMap<>();
+        for (var v : workspace.vaults()) {
+          var e = entry(v.root().toString());
+          if (e == null) continue;
+          e.graphPositions.forEach((path, p) -> result.put(new skrib.links.NoteKey(v.key(), path).id(),
+              new skrib.graph.ForceLayout.Point(p.x(), p.y())));
+        }
+        return result;
+      }
+      @Override public void savePosition(skrib.links.NoteKey key, skrib.graph.ForceLayout.Point p) {
+        workspace.byKey(key.vaultId()).ifPresent(v -> {
+          entry(v).graphPositions.put(graphPositionKey(key), new Settings.GraphPosition(p.x(), p.y()));
+          context.saveSettingsAsync();
+        });
+      }
+      @Override public boolean resetPositions() {
+        if (!Dialogs.confirm(stage, "Reset moved nodes", "Reset saved node positions for all open vaults?", "Reset")) return false;
+        workspace.vaults().forEach(v -> entry(v).graphPositions.clear());
+        context.saveSettingsAsync();
+        return true;
+      }
+      @Override public void createLink(skrib.links.NoteKey source, skrib.links.NoteKey target) {
+        createGraphLink(source, target);
+      }
     });
     graph.node().setVisible(false);
     graph.node().setManaged(false);
@@ -1393,8 +1422,52 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
           setIndexStatus("");
           if (!cancelled && total > 0) flash("Links indexed: " + vault + " (" + total + " notes)");
         }
+
         refreshMenus();
       }
+    });
+  }
+
+  private static String graphPositionKey(skrib.links.NoteKey key) {
+    return key.relPath().toLowerCase(Locale.ROOT);
+  }
+
+  private void createGraphLink(skrib.links.NoteKey source, skrib.links.NoteKey target) {
+    var index = links.index();
+    var sourceFile = index.file(source).filter(Files::isRegularFile);
+    var targetVault = index.vault(target.vaultId()).orElse(null);
+    if (sourceFile.isEmpty() || targetVault == null || index.file(target).filter(Files::isRegularFile).isEmpty()) {
+      Dialogs.info(stage, "Link not created", "Both notes must still exist in open vaults.");
+      return;
+    }
+    String raw = skrib.links.LinkRef.format(source.vaultId().equalsIgnoreCase(target.vaultId()) ? null : targetVault.name(),
+        target.pathWithoutExtension(), null, null);
+    var ref = skrib.links.LinkParser.parseLiteral(raw);
+    if (ref == null || !(index.resolve(ref, source) instanceof skrib.links.Resolution.Resolved resolved)
+        || !target.equals(resolved.target()) || !resolved.alternatives().isEmpty()) {
+      Dialogs.info(stage, "Link not created", "The selected target cannot be named unambiguously by a wiki link.");
+      return;
+    }
+    openNote(sourceFile.get(), t -> {
+      if (!(t.editor() instanceof skrib.ui.main.NoteEditorView view) || t.editor().isReadOnly()
+          || !Files.isWritable(t.file()) || t.isDirty() || t.saving) {
+        Dialogs.info(stage, "Link not created", "The source note must be writable and have no pending edits. Save any edits and try again.");
+        return;
+      }
+      var existing = skrib.links.LinkParser.parse(skrib.links.NoteText.extract(source.fileName(), t.editor().getContent()));
+      if (existing.stream().anyMatch(link -> index.resolve(link, source) instanceof skrib.links.Resolution.Resolved r
+          && target.equals(r.target()))) {
+        Dialogs.info(stage, "Link already exists", "The source note already links to the selected target.");
+        return;
+      }
+      if (!Dialogs.confirm(stage, "Create link", "Add " + raw + " to \"" + t.title() + "\" and save the note?", "Create and save")) return;
+      if (!view.editor().appendInternalLink(raw)) {
+        Dialogs.error(stage, "Link not created", "The editor could not append the link.");
+        return;
+      }
+      saveTab(t, true).thenAccept(saved -> {
+        if (saved) flash("Link saved");
+      });
     });
   }
 

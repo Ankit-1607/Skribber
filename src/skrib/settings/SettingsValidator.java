@@ -170,6 +170,8 @@ public final class SettingsValidator {
     s.vaults.removeIf(v -> v == null || v.path == null || v.path.isBlank());
     for (Settings.VaultEntry v : s.vaults) {
       if (v.expanded == null) v.expanded = new ArrayList<>();
+      if (v.graphPositions == null) v.graphPositions = new java.util.LinkedHashMap<>();
+      v.graphPositions.values().removeIf(p -> p == null || !Double.isFinite(p.x()) || !Double.isFinite(p.y()));
     }
     if (s.openVaults == null) s.openVaults = new ArrayList<>();
     s.openVaults.removeIf(p -> p == null || p.isBlank());

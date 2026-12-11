@@ -20,7 +20,10 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.canvas.Canvas;
+import javafx.geometry.Point2D;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
@@ -102,6 +105,60 @@ class LinksUiTest {
       d.getButtonTypes().stream().filter(b -> b.getText().equals(buttonText)).findFirst()
           .ifPresent(b -> ((Button) d.lookupButton(b)).fire());
     });
+  }
+
+  @Test
+  void graphNodeDragPersistsAndConfirmedLinkUsesNormalSave() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path a = Files.writeString(vault.resolve("Alpha.txt"), "alpha");
+    Files.writeString(vault.resolve("Beta.txt"), "beta");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(vault)
+        + "'}],'openVaults':['" + SkribHarness.path(vault) + "'],'activeVault':'" + SkribHarness.path(vault) + "'}"));
+    waitFor(15, () -> h.window().linksForTest().index().size() == 2);
+    open(a);
+    run("view.graph");
+    var graph = onFx(() -> h.window().graphForTest());
+    waitFor(15, () -> graph.model() != null && !graph.isLayoutRunning());
+    String id = onFx(() -> graph.model().nodes().stream().filter(n -> n.title().equals("Alpha")).findFirst().orElseThrow().id());
+    var before = onFx(() -> graph.positions().get(id));
+    double[] translation = onFx(graph::translation);
+    runFx(() -> {
+      Canvas canvas = h.lookup("#graphCanvas");
+      double x = before.x() * graph.scale() + translation[0];
+      double y = before.y() * graph.scale() + translation[1];
+      fireGraphDrag(canvas, javafx.scene.input.MouseEvent.MOUSE_PRESSED, x, y);
+      fireGraphDrag(canvas, javafx.scene.input.MouseEvent.MOUSE_DRAGGED, x + 28, y + 20);
+      fireGraphDrag(canvas, javafx.scene.input.MouseEvent.MOUSE_RELEASED, x + 28, y + 20);
+    });
+    var moved = onFx(() -> graph.positions().get(id));
+    assertTrue(moved.x() > before.x() && moved.y() > before.y());
+    org.junit.jupiter.api.Assertions.assertArrayEquals(translation, onFx(graph::translation));
+    h.restart();
+    waitFor(15, () -> h.window().linksForTest().index().size() == 2);
+    run("view.graph");
+    var reopened = onFx(() -> h.window().graphForTest());
+    waitFor(15, () -> reopened.model() != null && !reopened.isLayoutRunning());
+    assertEquals(moved, onFx(() -> reopened.positions().get(id)));
+    runFx(() -> reopened.list().getSelectionModel().select(reopened.list().getItems().stream()
+        .filter(n -> n.id().equals(id)).findFirst().orElseThrow()));
+    Platform.runLater(() -> reopened.node().lookupAll(".menu-button").stream()
+        .filter(n -> n instanceof MenuButton b && b.getText().equals("Graph tools"))
+        .map(n -> (MenuButton) n).findFirst().orElseThrow().getItems().stream()
+        .filter(item -> item.getText().equals("Link selected note to…")).findFirst().orElseThrow().fire());
+    press("OK");
+    press("Create and save");
+    var source = onFx(() -> reopened.model().node(id).key());
+    waitFor(15, () -> !h.window().linksForTest().index().outgoing(source).isEmpty());
+    assertTrue(Files.readString(a).endsWith("[[Beta]]"));
+  }
+
+  private static void fireGraphDrag(Canvas canvas, javafx.event.EventType<javafx.scene.input.MouseEvent> type,
+                                    double x, double y) {
+    Point2D scene = canvas.localToScene(x, y);
+    canvas.fireEvent(new javafx.scene.input.MouseEvent(type, scene.getX(), scene.getY(), scene.getX(), scene.getY(),
+        javafx.scene.input.MouseButton.PRIMARY, 1, false, false, false, false,
+        type != javafx.scene.input.MouseEvent.MOUSE_RELEASED, false, false, false, false, false,
+        new javafx.scene.input.PickResult(canvas, scene.getX(), scene.getY())));
   }
 
   @Test

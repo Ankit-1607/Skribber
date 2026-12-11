@@ -156,6 +156,15 @@ lower case.
 
 ## 7. Graph
 
+- Drag a note node to move it without moving the viewport. Drag the background (or use middle
+  drag or pinch-and-drag) to pan. Moved positions persist per vault across restarts. **Fit**
+  changes the viewport only; **Graph tools › Reset moved nodes** clears saved positions for open
+  vaults and lays out the graph again.
+- **Graph tools** can center the selection, show a selected note's neighborhood, or find a
+  visible node by title without changing the filters.
+- **Graph tools › Link selected note to…** adds a one-way wiki link at the end of the source
+  note and saves it after confirmation. Choose a real, visible note as the target. The source
+  must be writable and have no pending edits; duplicate and ambiguous links are refused.
 - Opening a note from a tab, the sidebar, search, a backlink or a graph node returns to the
   editor. Reopening the graph keeps its filters and zoom/pan; in local mode it is centered on
   the now-current note's neighbourhood.

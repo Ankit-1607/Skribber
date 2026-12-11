@@ -1273,6 +1273,28 @@
     document.execCommand('insertText', false, raw);
   }
 
+  function appendInternalLink(raw) {
+    if (!state.editable) return false;
+    const seq = state.seq;
+    let inserted;
+    if (state.kind === 'TEXT') {
+      text.focus();
+      text.setSelectionRange(text.value.length, text.value.length);
+      inserted = document.execCommand('insertText', false, (text.value ? '\n\n' : '') + raw);
+    } else {
+      doc.focus();
+      const range = document.createRange();
+      range.selectNodeContents(doc);
+      range.collapse(false);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      inserted = html('<p>' + esc(raw) + '</p>');
+    }
+    if (inserted && state.seq === seq) changed();
+    return inserted;
+  }
+
   function insertImage(rel, dataUri) {
     if (!state.editable || state.kind === 'TEXT') return;
     doc.focus();
@@ -1899,7 +1921,7 @@
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* older engines */ }
 
   window.Skrib = {
-    loadHtml, loadText, serialize, cmd, createLink, insertInternalLink, insertImage, suggestions, reveal, beginLinkEdit, finishLinkEdit,
+    loadHtml, loadText, serialize, cmd, createLink, insertInternalLink, appendInternalLink, insertImage, suggestions, reveal, beginLinkEdit, finishLinkEdit,
     rememberFormattingSelection, restoreFormattingSelection,
     find, replace, replaceAll, focus: focusEditor, words, setEditable: on => setEditable(!!on),
     setDark: on => document.documentElement.classList.toggle('dark', !!on),

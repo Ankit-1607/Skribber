@@ -14,6 +14,10 @@ public enum GestureAction {
   SCROLL_DOWN_STEP("Scroll down (step)", Kind.DISCRETE),
   TOGGLE_NOTES_LIST("Show/hide notes list", Kind.DISCRETE),
   SAVE_NOTE("Save note", Kind.DISCRETE),
+  NEXT_TAB("Next editor tab", Kind.DISCRETE),
+  GRAPH_FIT("Graph: fit to view", Kind.DISCRETE),
+  GRAPH_TOGGLE_MODE("Graph: toggle local/global", Kind.DISCRETE),
+  GRAPH_CENTER("Graph: center selected node", Kind.DISCRETE),
   /** Continuous: value in [-1, 1], positive scrolls up. */
   SCROLL("Scroll (continuous)", Kind.CONTINUOUS),
   /** Continuous, inverted direction - for users who prefer "natural" scrolling. */

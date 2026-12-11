@@ -151,6 +151,7 @@ public final class GestureController implements ActionHandler {
     editor.put(GestureAction.SCROLL_DOWN_STEP, "editor.scrollDown");
     editor.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
     editor.put(GestureAction.SAVE_NOTE, "note.save");
+    editor.put(GestureAction.NEXT_TAB, "tab.next");
     for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.BACKLINKS, UiContext.GRAPH, UiContext.HELP}) {
       Map<GestureAction, String> m = routes.get(c);
       m.put(GestureAction.NEXT_NOTE, "context.next");
@@ -163,6 +164,9 @@ public final class GestureController implements ActionHandler {
     }
     routes.get(UiContext.GRAPH).put(GestureAction.ZOOM_IN, "graph.zoomIn");
     routes.get(UiContext.GRAPH).put(GestureAction.ZOOM_OUT, "graph.zoomOut");
+    routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_FIT, "graph.reset");
+    routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_TOGGLE_MODE, "graph.toggleMode");
+    routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_CENTER, "graph.center");
   }
 
   /** Action id a gesture intent maps to in a context (null = not routed there). */

@@ -33,11 +33,14 @@ public class Settings {
     public String name;               // display name override (null = folder name)
     public List<String> expanded = new ArrayList<>(); // folders expanded in the tree (relative, '/')
     public String selected;           // last selected item (relative, '/')
+    public Map<String, GraphPosition> graphPositions = new LinkedHashMap<>();
 
     public VaultEntry() {}
 
     public VaultEntry(String path) { this.path = path; }
   }
+
+  public record GraphPosition(double x, double y) {}
 
   public static class TabEntry {
     public String vault;  // vault path

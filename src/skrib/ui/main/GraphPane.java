@@ -28,6 +28,8 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ChoiceDialog;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
@@ -55,7 +57,7 @@ import skrib.links.NoteKey;
  * <ul>
  *   <li>Global graph or local neighbourhood (depth 1–3) of the current note; filters by title,
  *       vault, tag, placeholders and orphans.</li>
- *   <li>Mouse: drag to pan, wheel to zoom at the pointer, click selects, double-click opens.
+ *   <li>Mouse: drag a note to move it, drag the background to pan, wheel to zoom, double-click opens.
  *       Keyboard: arrows pan, +/− zoom, 0 resets, Tab / Shift+Tab select next/previous node,
  *       Enter opens. Gestures: pinch-and-drag pans, swipes select, pinch-tap opens.</li>
  *   <li>A list view of the visible nodes is the non-visual alternative (same selection).</li>
@@ -81,6 +83,14 @@ public final class GraphPane {
     void openPlaceholder(GraphModel.Node node);
 
     String vaultColor(String vaultId);
+
+    Map<String, ForceLayout.Point> movedPositions();
+
+    void savePosition(NoteKey key, ForceLayout.Point point);
+
+    boolean resetPositions();
+
+    void createLink(NoteKey source, NoteKey target);
   }
 
   private final Host host;
@@ -117,6 +127,9 @@ public final class GraphPane {
   private double dragX;
   private double dragY;
   private boolean dragging;
+  private String draggedNote;
+  private ForceLayout.Point dragPosition;
+  private NoteKey localCenter;
   private boolean layoutRunning;
   private long lastBuildMillis;
   private boolean suppressList;
@@ -165,6 +178,29 @@ public final class GraphPane {
     Button zoomIn = new Button("+");
     Button zoomOut = new Button("−");
     Button reset = new Button("Fit");
+    MenuItem center = new MenuItem("Center selected node");
+    center.setOnAction(e -> centerSelected());
+    MenuItem neighborhood = new MenuItem("Focus selected neighborhood");
+    neighborhood.setOnAction(e -> focusNeighborhood());
+    MenuItem find = new MenuItem("Find visible node by title…");
+    find.setOnAction(e -> findNode());
+    MenuItem link = new MenuItem("Link selected note to…");
+    link.setOnAction(e -> linkSelected());
+    MenuItem resetMoved = new MenuItem("Reset moved nodes");
+    resetMoved.setOnAction(e -> {
+      if (host.resetPositions()) {
+        draggedNote = null;
+        positions.clear();
+        rebuild(true);
+      }
+    });
+    MenuButton tools = new MenuButton("Graph tools", null, center, neighborhood, find, link, resetMoved);
+    tools.setOnShowing(e -> {
+      center.setDisable(selected == null);
+      neighborhood.setDisable(selectedNote() == null);
+      find.setDisable(list.getItems().isEmpty());
+      link.setDisable(selectedNote() == null || list.getItems().stream().noneMatch(n -> n.key() != null && !n.id().equals(selected)));
+    });
     zoomIn.setTooltip(new Tooltip("Zoom in (+)"));
     zoomOut.setTooltip(new Tooltip("Zoom out (−)"));
     reset.setTooltip(new Tooltip("Fit the whole graph (0)"));
@@ -176,7 +212,7 @@ public final class GraphPane {
     // wraps onto a second row in narrow windows instead of truncating controls to "…"
     javafx.scene.layout.FlowPane bar = new javafx.scene.layout.FlowPane(6, 4);
     HBox modeBox = new HBox(0, globalBtn, localBtn);
-    HBox viewBox = new HBox(4, zoomOut, zoomIn, reset, listToggle);
+    HBox viewBox = new HBox(4, zoomOut, zoomIn, reset, listToggle, tools);
     bar.getChildren().addAll(modeBox, depth, filter, tag, vaults, placeholders, orphans, viewBox);
     for (Node n : List.of(globalBtn, localBtn, depth, tag, vaults, placeholders, orphans, zoomOut, zoomIn, reset, listToggle)) {
       if (n instanceof Region r) r.setMinWidth(Region.USE_PREF_SIZE);
@@ -233,6 +269,7 @@ public final class GraphPane {
   // ------------------------------------------------------------------ public operations
   /** Show the graph; large vaults start in local mode around the current note. */
   public void open() {
+    localCenter = null;
     if (model == null && host.index().size() > LARGE_GRAPH && host.currentNote() != null) {
       localBtn.setSelected(true); // triggers rebuild
       status.setText("Large vault (" + host.index().size() + " notes): showing the local graph. Choose Global for everything (layout takes a few seconds).");
@@ -267,6 +304,74 @@ public final class GraphPane {
   public void reset() {
     fit();
     redraw();
+  }
+
+  public void toggleMode() {
+    if (localBtn.isSelected()) globalBtn.setSelected(true);
+    else {
+      localCenter = null;
+      localBtn.setSelected(true);
+    }
+  }
+
+  public boolean hasSelection() { return selected != null && positions.containsKey(selected); }
+
+  public void centerSelected() {
+    if (!hasSelection()) return;
+    ForceLayout.Point p = positions.get(selected);
+    tx = canvas.getWidth() / 2 - p.x() * scale;
+    ty = canvas.getHeight() / 2 - p.y() * scale;
+    redraw();
+  }
+
+  private NoteKey selectedNote() {
+    if (model == null || selected == null || !model.contains(selected)) return null;
+    return model.node(selected).key();
+  }
+
+  private void focusNeighborhood() {
+    localCenter = selectedNote();
+    if (localCenter == null) return;
+    if (localBtn.isSelected()) rebuild(true);
+    else localBtn.setSelected(true);
+  }
+
+  private void findNode() {
+    var query = new javafx.scene.control.TextInputDialog();
+    query.initOwner(root.getScene().getWindow());
+    query.setTitle("Find graph node");
+    query.setHeaderText("Find a visible node by title");
+    query.showAndWait().map(String::strip).filter(q -> !q.isEmpty()).ifPresent(q -> {
+      String term = q.toLowerCase(java.util.Locale.ROOT);
+      chooseNode("Select matching node", list.getItems().stream()
+          .filter(n -> n.title().toLowerCase(java.util.Locale.ROOT).contains(term)).toList(), n -> {
+            select(n.id(), false);
+            centerSelected();
+          });
+    });
+  }
+
+  private void linkSelected() {
+    NoteKey source = selectedNote();
+    if (source == null) return;
+    chooseNode("Link from " + source.title() + " to", list.getItems().stream()
+        .filter(n -> n.key() != null && !source.equals(n.key())).toList(), n -> host.createLink(source, n.key()));
+  }
+
+  private void chooseNode(String title, List<GraphModel.Node> nodes, java.util.function.Consumer<GraphModel.Node> onChoose) {
+    if (nodes.isEmpty()) {
+      status.setText("No matching nodes in the current graph.");
+      return;
+    }
+    List<String> labels = nodes.stream().map(n -> n.vaultName() + ": " + (n.key() == null ? n.title() : n.key().relPath())).toList();
+    // Include a unique ordinal even when two open vaults have the same display name.
+    List<String> choices = java.util.stream.IntStream.range(0, labels.size())
+        .mapToObj(i -> (i + 1) + ". " + labels.get(i)).toList();
+    ChoiceDialog<String> dialog = new ChoiceDialog<>(choices.getFirst(), choices);
+    dialog.initOwner(root.getScene().getWindow());
+    dialog.setTitle(title);
+    dialog.setHeaderText(title);
+    dialog.showAndWait().ifPresent(choice -> onChoose.accept(nodes.get(choices.indexOf(choice))));
   }
 
   /** Select the next/previous node in list order (Tab, swipe). */
@@ -326,13 +431,14 @@ public final class GraphPane {
   private void rebuild(boolean refit) {
     long g = generation.incrementAndGet();
     boolean local = localBtn.isSelected();
-    NoteKey center = host.currentNote();
+    NoteKey center = localCenter != null ? localCenter : host.currentNote();
     int d = depth.getValue();
     GraphModel.Filter f = currentFilter();
     GraphModel before = model;
     Map<String, ForceLayout.Point> prev = new HashMap<>(positions);
     if (refit) fitPending = true;
     if (local && center == null) {
+      layoutRunning = false;
       model = null;
       positions = new HashMap<>();
       list.getItems().clear();
@@ -381,6 +487,12 @@ public final class GraphPane {
     if (generation.get() != g) return;
     model = m;
     positions = new HashMap<>(r.positions());
+    host.movedPositions().forEach((id, p) -> {
+      if (m.contains(id)) positions.put(id, p);
+    });
+    if (dragPosition != null && draggedNote != null && m.contains(draggedNote)) {
+      positions.put(draggedNote, dragPosition);
+    }
     layoutRunning = stillRefining;
     lastBuildMillis = buildMs;
     // tags
@@ -398,8 +510,9 @@ public final class GraphPane {
     suppressList = true;
     list.getItems().setAll(items);
     if (selected != null && !m.contains(selected)) selected = null;
-    if (selected == null && localBtn.isSelected() && host.currentNote() != null && m.contains(host.currentNote().id())) {
-      selected = host.currentNote().id();
+    NoteKey center = localCenter != null ? localCenter : host.currentNote();
+    if (selected == null && localBtn.isSelected() && center != null && m.contains(center.id())) {
+      selected = center.id();
     }
     syncListSelection();
     suppressList = false;
@@ -501,6 +614,9 @@ public final class GraphPane {
       dragX = e.getX();
       dragY = e.getY();
       dragging = false;
+      draggedNote = e.getButton() == MouseButton.PRIMARY ? hit(e.getX(), e.getY()) : null;
+      if (draggedNote != null && model.node(draggedNote).key() == null) draggedNote = null;
+      dragPosition = null;
     });
     canvas.setOnMouseDragged(e -> {
       if (e.getButton() != MouseButton.PRIMARY && e.getButton() != MouseButton.MIDDLE) return;
@@ -510,7 +626,21 @@ public final class GraphPane {
       dragging = true;
       dragX = e.getX();
       dragY = e.getY();
-      pan(dx, dy);
+      ForceLayout.Point p = draggedNote == null ? null : positions.get(draggedNote);
+      if (p == null) pan(dx, dy);
+      else {
+        dragPosition = new ForceLayout.Point(p.x() + dx / scale, p.y() + dy / scale);
+        positions.put(draggedNote, dragPosition);
+        if (!draggedNote.equals(selected)) select(draggedNote, false);
+        else redraw();
+      }
+    });
+    canvas.setOnMouseReleased(e -> {
+      if (dragPosition != null && model != null && model.contains(draggedNote)) {
+        host.savePosition(model.node(draggedNote).key(), dragPosition);
+      }
+      draggedNote = null;
+      dragPosition = null;
     });
     canvas.setOnMouseClicked(e -> {
       if (dragging || e.getButton() != MouseButton.PRIMARY) return;
@@ -700,7 +830,10 @@ public final class GraphPane {
   }
 
   public void setLocal(boolean local) {
+    boolean recenter = local && localBtn.isSelected() && localCenter != null;
+    localCenter = null;
     (local ? localBtn : globalBtn).setSelected(true);
+    if (recenter) rebuild(true);
   }
 
   public void setDepth(int d) {

@@ -52,6 +52,10 @@ profile shows what it is for, and each gesture shows how to make it. Gestures th
 recognizer (*Camera & engine › Recognizer*) cannot detect are greyed out with the reason; their
 settings are kept. *Reset this profile* restores a built-in profile; *Duplicate…* makes your own.
 
+You can remap a discrete gesture to **Next editor tab** (focus the editor) or to **Fit to view**,
+**Toggle local/global**, or **Center selected node** (focus the graph). These are opt-in mappings;
+they do not add new hand motions or change existing profiles.
+
 ## Pause and resume by hand (optional)
 
 *Palm, then fist*: hold an open palm still for about a second, then close it into a fist and hold.
