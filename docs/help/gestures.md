@@ -26,10 +26,16 @@ gesture action has a keyboard equivalent (see [Keyboard shortcuts](help:shortcut
   hand, and when you pause gestures (F8). If *palm, then fist* is turned on, closing all fingers
   into a fist is kept for pausing and doesn't scroll; flick fewer fingers instead.
 - **Pinch tap**: touch thumb and index finger, hold still for about a third of a second, then
-  release. Opens the highlighted item in a list, the backlinks panel or the graph, like **Enter**.
-  It does nothing in the editor.
+  release. Opens the highlighted item in a list or backlinks panel, like **Enter**. In the
+  editor it accepts the highlighted `[[note]]` suggestion, and otherwise does nothing.
+  In the graph it opens the node under the pointer, or the selected node if the pointer is
+  over empty space. Release after panning, then make a separate pinch tap.
 - **Pinch and drag**: pinch, hold still briefly, then move your hand to move the graph view. It
   works only in the graph; elsewhere the status bar says it has no effect there.
+
+With the **Notes list** focused, the Work profile's side-to-side gestures move the highlight
+without opening anything. Scroll moves the list, and pinch tap opens the highlighted note
+or expands/collapses the highlighted folder. Click a row once to give the list focus.
 
 ## Alternative: Pose controls
 

@@ -124,6 +124,7 @@ public final class GraphPane {
   private boolean fitPending = true;
   private String selected;
   private String hovered;
+  private javafx.geometry.Point2D pointer;
   private double dragX;
   private double dragY;
   private boolean dragging;
@@ -384,10 +385,28 @@ public final class GraphPane {
     select(items.get(next).id(), true);
   }
 
-  /** Open the selected node (Enter, double-click, pinch-tap). Returns false if none is selected. */
+  /** Open the selected node (Enter or double-click). Returns false if none is selected. */
   public boolean openSelected() {
-    if (model == null || selected == null || !model.contains(selected)) return false;
-    GraphModel.Node n = model.node(selected);
+    return openNode(selected);
+  }
+
+  public boolean hasGestureTarget() {
+    return gestureTarget() != null;
+  }
+
+  public boolean openGestureTarget() {
+    return openNode(gestureTarget());
+  }
+
+  private String gestureTarget() {
+    if (model == null) return null;
+    String underPointer = pointer == null ? null : hit(pointer.getX(), pointer.getY());
+    return underPointer != null ? underPointer : selected != null && model.contains(selected) ? selected : null;
+  }
+
+  private boolean openNode(String id) {
+    if (model == null || id == null || !model.contains(id)) return false;
+    GraphModel.Node n = model.node(id);
     if (n.kind() == GraphModel.Kind.NOTE && n.key() != null) host.open(n.key());
     else host.openPlaceholder(n);
     return true;
@@ -611,6 +630,7 @@ public final class GraphPane {
   private void installCanvasInput() {
     canvas.setOnMousePressed(e -> {
       canvas.requestFocus();
+      pointer = new javafx.geometry.Point2D(e.getX(), e.getY());
       dragX = e.getX();
       dragY = e.getY();
       dragging = false;
@@ -619,6 +639,7 @@ public final class GraphPane {
       dragPosition = null;
     });
     canvas.setOnMouseDragged(e -> {
+      pointer = new javafx.geometry.Point2D(e.getX(), e.getY());
       if (e.getButton() != MouseButton.PRIMARY && e.getButton() != MouseButton.MIDDLE) return;
       double dx = e.getX() - dragX;
       double dy = e.getY() - dragY;
@@ -648,12 +669,15 @@ public final class GraphPane {
       select(hit, false);
       if (hit != null && e.getClickCount() == 2) openSelected();
     });
-    canvas.setOnMouseMoved(e -> {
-      String h = hit(e.getX(), e.getY());
-      if (!java.util.Objects.equals(h, hovered)) {
-        hovered = h;
-        redraw();
-      }
+    javafx.event.EventHandler<javafx.scene.input.MouseEvent> trackPointer = e -> {
+      pointer = new javafx.geometry.Point2D(e.getX(), e.getY());
+      if (!java.util.Objects.equals(hovered, hit(pointer.getX(), pointer.getY()))) redraw();
+    };
+    canvas.setOnMouseEntered(trackPointer);
+    canvas.setOnMouseMoved(trackPointer);
+    canvas.setOnMouseExited(e -> {
+      pointer = null;
+      redraw();
     });
     canvas.setOnScroll(e -> {
       if (e.getDeltaY() == 0) return;
@@ -731,6 +755,7 @@ public final class GraphPane {
       return;
     }
     if (fitPending && !positions.isEmpty()) fit();
+    hovered = pointer == null ? null : hit(pointer.getX(), pointer.getY());
     String focus = hovered != null ? hovered : selected;
     Set<String> near = focus == null ? Set.of() : model.neighbours(focus);
     int n = model.nodes().size();

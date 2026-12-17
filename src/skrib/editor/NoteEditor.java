@@ -460,7 +460,7 @@ public final class NoteEditor extends StackPane {
     }
     host.onEditorKey(e);
     if (e.isConsumed()) return;
-    if (ready.get() && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown() && !e.isShiftDown()) {
+    if (!e.isControlDown() && !e.isMetaDown() && !e.isAltDown() && !e.isShiftDown()) {
       String key = switch (e.getCode()) {
         case UP -> "ArrowUp";
         case DOWN -> "ArrowDown";
@@ -468,7 +468,7 @@ public final class NoteEditor extends StackPane {
         case TAB -> "Tab";
         default -> null;
       };
-      if (key != null && Boolean.TRUE.equals(js("Skrib.suggestionKey(" + GSON.toJson(key) + ")"))) {
+      if (key != null && suggestionKey(key)) {
         acceptingSuggestionWithEnter = e.getCode() == KeyCode.ENTER;
         e.consume();
         return;
@@ -484,6 +484,18 @@ public final class NoteEditor extends StackPane {
         e.consume();
       }
     }
+  }
+
+  public boolean hasHighlightedSuggestion() {
+    return ready.get() && Boolean.TRUE.equals(js("Skrib.hasHighlightedSuggestion()"));
+  }
+
+  public boolean acceptHighlightedSuggestion() {
+    return suggestionKey("Enter");
+  }
+
+  private boolean suggestionKey(String key) {
+    return ready.get() && Boolean.TRUE.equals(js("Skrib.suggestionKey(" + GSON.toJson(key) + ")"));
   }
 
   /** Clipboard image or image files -> managed attachment. Returns true if handled. */

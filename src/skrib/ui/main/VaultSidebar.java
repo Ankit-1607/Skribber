@@ -123,7 +123,7 @@ public final class VaultSidebar {
         results.getSelectionModel().selectFirst();
       }
       if (e.getCode() == KeyCode.ENTER && results.isVisible() && !results.getItems().isEmpty()) {
-        listener.searchHitActivated(results.getItems().get(0));
+        activateFirstResult();
       }
     });
     VBox searchBox = new VBox(4, search, scopeBox);
@@ -363,6 +363,10 @@ public final class VaultSidebar {
     if (h == null) return false;
     listener.searchHitActivated(h);
     return true;
+  }
+
+  public void activateFirstResult() {
+    if (results.isVisible() && !results.getItems().isEmpty()) listener.searchHitActivated(results.getItems().getFirst());
   }
 
   /** Make the focused vault row the active vault (Enter/click equivalent). */

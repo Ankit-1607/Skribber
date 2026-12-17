@@ -152,13 +152,14 @@ public final class GestureController implements ActionHandler {
     editor.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
     editor.put(GestureAction.SAVE_NOTE, "note.save");
     editor.put(GestureAction.NEXT_TAB, "tab.next");
+    editor.put(GestureAction.SELECT, "editor.acceptSuggestion");
     for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.BACKLINKS, UiContext.GRAPH, UiContext.HELP}) {
       Map<GestureAction, String> m = routes.get(c);
       m.put(GestureAction.NEXT_NOTE, "context.next");
       m.put(GestureAction.PREV_NOTE, "context.prev");
       m.put(GestureAction.TOGGLE_NOTES_LIST, "view.toggleSidebar");
     }
-    // select = Enter on the focused list / graph node; never in the editor (a pinch while writing)
+    // Select activates the highlighted item, or accepts an active editor suggestion.
     for (UiContext c : new UiContext[] {UiContext.NOTES, UiContext.SEARCH, UiContext.VAULTS, UiContext.BACKLINKS, UiContext.GRAPH}) {
       routes.get(c).put(GestureAction.SELECT, "context.open");
     }
@@ -167,6 +168,7 @@ public final class GestureController implements ActionHandler {
     routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_FIT, "graph.reset");
     routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_TOGGLE_MODE, "graph.toggleMode");
     routes.get(UiContext.GRAPH).put(GestureAction.GRAPH_CENTER, "graph.center");
+    routes.get(UiContext.GRAPH).put(GestureAction.SELECT, "graph.openAtPointer");
   }
 
   /** Action id a gesture intent maps to in a context (null = not routed there). */

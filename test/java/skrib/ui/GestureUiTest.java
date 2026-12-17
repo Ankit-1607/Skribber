@@ -12,6 +12,10 @@ import java.nio.file.Path;
 import javafx.scene.control.Alert;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TreeView;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.input.PickResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import skrib.gesture.GestureService;
 import skrib.ui.main.GestureController.UiContext;
 import skrib.ui.main.NoteTab;
+import skrib.ui.main.NoteEditorView;
 
 /**
  * Acceptance: worker protocol lines go through the production path (parse → dispatcher → context
@@ -94,14 +99,14 @@ class GestureUiTest {
     var stats = service().dispatcher().stats();
     waitFor(5, () -> stats.summary("app.event_to_action_ms") != null && stats.summary("app.event_to_frame_ms") != null);
 
-    // EDITOR context: select is not routed (a pinch while writing must do nothing)
+    // EDITOR context: select without a suggestion must do nothing
     runFx(() -> h.window().noteActivated(v.resolve("a.html"), false));
     waitFor(15, () -> current().file().getFileName().toString().equals("a.html") && current().editor().readyProperty().get());
     runFx(() -> current().editor().focusEditor());
     waitFor(5, () -> context() == UiContext.EDITOR);
     int tabsBefore = onFx(() -> tabs().getTabs().size());
     send("select", "trigger", 0, null);
-    waitFor(5, () -> h.window().gestures().lastFeedback().contains("no action in Editor"));
+    waitFor(5, () -> h.window().gestures().lastFeedback().contains("Accept highlighted link suggestion not available"));
     assertEquals(tabsBefore, onFx(() -> tabs().getTabs().size()));
     assertEquals("a.html", current().file().getFileName().toString());
 
@@ -191,5 +196,48 @@ class GestureUiTest {
     send("pause_toggle", "trigger", 0, null);
     Thread.sleep(200);
     assertFalse(service().isPaused());
+  }
+
+  @Test
+  void pinchAcceptsLinkSuggestionAndOpensNodePannedUnderStationaryPointer() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("V"));
+    Path a = Files.writeString(vault.resolve("Alpha.txt"), "");
+    Path b = Files.writeString(vault.resolve("Beta.txt"), "beta");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'vaults':[{'path':'" + SkribHarness.path(vault)
+        + "'}],'openVaults':['" + SkribHarness.path(vault) + "'],'activeVault':'" + SkribHarness.path(vault) + "'}"));
+    waitFor(15, () -> h.window().linksForTest().index().size() == 2);
+    runFx(() -> h.window().openNote(a));
+    waitFor(15, () -> current() != null && current().editor().readyProperty().get());
+    var editor = onFx(() -> ((NoteEditorView) current().editor()).editor());
+    runFx(() -> {
+      editor.focusEditor();
+      editor.webView().getEngine().executeScript("Skrib.focus(); document.execCommand('insertText',false,'[[Bet')");
+    });
+    waitFor(5, () -> editor.hasHighlightedSuggestion() && context() == UiContext.EDITOR);
+    send("select", "trigger", 0, null);
+    waitFor(5, () -> current().editor().getContent().contains("[[Beta]]"));
+
+    var graph = onFx(() -> h.window().graphForTest());
+    runFx(() -> h.window().actionsForTest().run("view.graph", skrib.actions.ActionRegistry.Source.MENU));
+    waitFor(15, () -> graph.model() != null && !graph.isLayoutRunning() && context() == UiContext.GRAPH);
+    double[] initial = onFx(graph::translation);
+    runFx(() -> {
+      graph.list().getSelectionModel().select(graph.list().getItems().stream()
+          .filter(n -> n.title().equals("Alpha")).findFirst().orElseThrow());
+      graph.focus();
+      Canvas canvas = h.lookup("#graphCanvas");
+      var target = graph.list().getItems().stream().filter(n -> n.title().equals("Beta")).findFirst().orElseThrow();
+      var p = graph.positions().get(target.id());
+      var loc = canvas.localToScene(p.x() * graph.scale() + initial[0] + 45, p.y() * graph.scale() + initial[1]);
+      canvas.fireEvent(new MouseEvent(MouseEvent.MOUSE_MOVED, loc.getX(), loc.getY(), loc.getX(), loc.getY(),
+          MouseButton.NONE, 0, false, false, false, false, false, false, false, false, false, false,
+          new PickResult(canvas, loc.getX(), loc.getY())));
+    });
+    send("pinch_pan", "start", 0, "\"dx\":0,\"dy\":0");
+    send("pinch_pan", "update", 0, "\"dx\":0.1,\"dy\":0");
+    waitFor(5, () -> Math.abs(graph.translation()[0] - initial[0] - 45) < 0.01);
+    send("pinch_pan", "end", 0, null);
+    send("select", "trigger", 0, null);
+    waitFor(10, () -> current().file().equals(b));
   }
 }

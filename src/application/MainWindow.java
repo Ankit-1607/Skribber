@@ -328,6 +328,14 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     reg(AppAction.of("context.prev", "Previous item (focused list)").category("Navigate").gestureSafe().run(() -> moveInContext(-1)));
     reg(AppAction.of("context.open", "Open highlighted item (focused list)").category("Navigate").gestureSafe()
         .run(this::activateInContext));
+    reg(AppAction.of("editor.acceptSuggestion", "Accept highlighted link suggestion").category("Editor").gestureSafe()
+        .enabledWhen(() -> currentTab() != null && currentTab().editor() instanceof skrib.ui.main.NoteEditorView view
+            && view.editor().hasHighlightedSuggestion())
+        .run(() -> {
+          if (currentTab() != null && currentTab().editor() instanceof skrib.ui.main.NoteEditorView view) {
+            view.editor().acceptHighlightedSuggestion();
+          }
+        }));
     reg(AppAction.of("note.togglePin", "Add/remove favourite").category("Note").enabledWhen(() -> selectedOrCurrentNote() != null)
         .run(this::togglePin));
     reg(AppAction.of("note.import", "Import (Markdown / text / HTML)…").category("Note").enabledWhen(this::hasUsableVault).run(this::importNotes));
@@ -420,6 +428,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         .run(() -> graph.toggleMode()));
     reg(AppAction.of("graph.center", "Graph: center selected node").category("Graph")
         .enabledWhen(() -> graphVisible && graph.hasSelection()).gestureSafe().run(() -> graph.centerSelected()));
+    reg(AppAction.of("graph.openAtPointer", "Graph: open node under pointer or selected node").category("Graph")
+        .enabledWhen(() -> graphVisible && graph.hasGestureTarget()).gestureSafe().run(() -> graph.openGestureTarget()));
 
     // ---- help
     reg(AppAction.of("help.open", "Help").category("Help").shortcut(Shortcuts.HELP).run(this::showHelp));
@@ -2861,7 +2871,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
   private void activateInContext() {
     switch (currentContext()) {
       case NOTES -> sidebar.activateSelection();
-      case SEARCH -> sidebar.activateResult();
+      case SEARCH -> {
+        if (!sidebar.activateResult() && sidebar.searchNode().isFocused()) sidebar.activateFirstResult();
+      }
       case VAULTS -> sidebar.activateFocusedVault();
       case BACKLINKS -> backlinks.activateFocused();
       case GRAPH, HELP -> {

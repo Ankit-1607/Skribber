@@ -1455,6 +1455,11 @@
   }
 
   // ------------------------------------------------------------------ keys & clicks
+  function hasHighlightedSuggestion() {
+    const s = state.suggest;
+    return state.editable && !state.composing && !!s && !sug.hidden && s.active >= 0 && suggestCurrent(s);
+  }
+
   function suggestionKey(key) {
     const s = state.suggest;
     if (state.composing || !s) return false;
@@ -1462,7 +1467,7 @@
       hideSuggest();
       return true;
     }
-    if (!suggestCurrent(s) || sug.hidden || s.active < 0) return false;
+    if (!hasHighlightedSuggestion()) return false;
     if (key === 'ArrowDown' || key === 'ArrowUp') {
       s.active = (s.active + (key === 'ArrowDown' ? 1 : s.items.length - 1)) % s.items.length;
       updateActive();
@@ -1929,7 +1934,7 @@
     scrollFraction: () => { const m = scrollMetrics(); return Math.min(1, m.y / m.max); },
     atEnd: () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2,
     wantsSuggestions: id => !!state.suggest && state.suggest.req === id && suggestCurrent(state.suggest),
-    suggestionKey,
+    suggestionKey, hasHighlightedSuggestion,
     dismissSuggestions: () => { const open = !!state.suggest; hideSuggest(); return open; },
     hasSuggest: () => !sug.hidden
   };
