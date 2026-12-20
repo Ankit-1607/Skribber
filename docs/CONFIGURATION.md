@@ -22,7 +22,7 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 | Key | Default | Meaning |
 |---|---|---|
 | `schemaVersion` | 2 | Managed by Skrib. A schema-1 file is migrated in place (previous file backed up); `vaultPath` becomes the first vault. |
-| `vaults` | [] | Known vaults: `{path, name, expanded[], selected}`. Missing folders stay listed (shown as missing), never dropped. |
+| `vaults` | [] | Known vaults: `{path, name, expanded[], selected, graphPositions}`. Graph positions are keyed by note path within the vault. Missing folders stay listed, never dropped. |
 | `openVaults` | [] | Vault paths open in the sidebar (in order) |
 | `activeVault` | — | Vault that receives new notes, imports and "This vault" searches |
 | `vaultPath` | — | Kept in sync with `activeVault` for 1.x/2.0 compatibility |
@@ -46,7 +46,7 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 | `scrollMaxSpeedPx` | 900 | Maximum gesture scroll speed (pixels/second) |
 | `preferredHand` | `any` | Controlling hand: `any`, `left`, `right`. With `left`/`right` **only** that physical hand controls Skrib; the other hand is ignored even if it is the only one visible. |
 | `cameraIndex` | 0 | Camera device index |
-| `mirrorCamera` | true | Preview/overlay only: show a selfie (mirror) view. Gesture directions and hand labels never depend on it: "swipe left" always means moving your hand to **your** left. |
+| `mirrorCamera` | true | Preview/overlay only: show a selfie (mirror) view. Gesture directions and physical hand labels are unchanged by this toggle. |
 | `cameraSourceMirrored` | false | Set only if the camera driver already mirrors its image (left/right hand labels appear swapped in setup). |
 | `recognizer` | `kinematic` | `kinematic` (default), `pose_controls` (hold and move), `temporal`, `legacy_static` |
 | `recognizerModel` | "" | Path to a `.npz` model bundle (`temporal` and `legacy_static` only) |
@@ -59,20 +59,24 @@ A file that cannot be parsed is kept as `settings.json.corrupt-<timestamp>`.
 
 Each profile has a `sensitivity` and `bindings` from gesture to `{enabled, action, cooldownMs}`.
 
-| Profile | Swipe left | Swipe right | Two-finger scroll | Notes |
+| Profile | Swipe left | Swipe right | Continuous scroll | Notes |
 |---|---|---|---|---|
 | Work | Next note | Previous note | Scroll | Default |
 | Study | off | off | Scroll | Sensitivity 0.8 |
 | Presentation | Next note | Previous note | off | Swipe cooldown 1200 ms |
 
 All profiles also bind **pinch and drag** → pan (graph only), **pinch tap** → open the highlighted
-item (lists, backlinks, graph; never in the editor) and **palm, then fist** → pause/resume, which
+item (lists/backlinks or graph), or accept the active link suggestion in the editor, and
+**palm, then fist** → pause/resume, which
 is **disabled** by default (opt-in). Profiles saved by older versions get these bindings added
 with the same defaults; existing choices are kept. "Next/previous note" acts on the *active
 context*: in a focused list it moves the highlight, in the editor it switches notes.
 
 Actions: `NEXT_NOTE`, `PREV_NOTE`, `ZOOM_IN`, `ZOOM_OUT`, `SCROLL_UP_STEP`, `SCROLL_DOWN_STEP`,
-`TOGGLE_NOTES_LIST`, `SAVE_NOTE`, `SCROLL`, `SCROLL_INVERTED`, `NONE`.
+`TOGGLE_NOTES_LIST`, `SAVE_NOTE`, `NEXT_TAB`, `GRAPH_FIT`, `GRAPH_TOGGLE_MODE`, `GRAPH_CENTER`,
+`SCROLL`, `SCROLL_INVERTED`, `PAN`, `SELECT`, `PAUSE_TOGGLE`, `NONE`. Graph and editor-tab
+mappings are opt-in. In the live Work profile, moving left to right maps to `swipe_left`
+(Next note), and moving right to left maps to `swipe_right` (Previous note).
 
 ### Default shortcuts
 

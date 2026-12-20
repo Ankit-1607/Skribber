@@ -57,15 +57,16 @@ pass counts, not just pass/fail. Synthetic expectations: docs/reports/gesture_ev
 | G11 | Camera forced to 15 fps (if the driver allows it): repeat G1 | Swipes still fire (time-based thresholds) |
 | G12 | Repeat G1, bringing your hand back to the starting position immediately after each swipe | ≥ 9/10 per direction, with no opposite or duplicate action |
 | G13 | Raise and lower the whole hand without bending the fingers. Then flick your fingers, drop the hand out of view mid-scroll, and finish with a swipe. | Whole-hand movement doesn't scroll; scroll stops on hand loss; the next swipe still switches notes. |
-| G14 | Flick-and-hold to scroll, bring the fingers back, wait ~0.5 s, then swipe right to left in the editor | The scroll stops, then the swipe switches to the next note (Swipe Right) |
+| G14 | With the Work profile, flick-and-hold to scroll, bring the fingers back, wait ~0.5 s, then move your hand left to right in the editor | The scroll stops, then the swipe switches to the next note (Swipe Left) |
 | G15 | Repeat G1 and G5 with the hand upright, rolled sideways, and tilted toward the camera. Keep the whole hand in view and hold each angle steady during the gesture. | Record starts, misses, direction, and stops separately for each angle and gesture. Scroll should hold and stop without reversing; swipes should still require a sideways stroke. |
 | G16 | Select `pose_controls` under *Settings › Camera & engine*. In a long note, hold index and middle fingers still for a moment, then move the hand up or down. Return to center, lower your fingers, and try losing tracking mid-scroll. | Scroll follows the direction of hand movement and stops at center, release or tracking loss. Record results for each direction and angle. |
 | G17 | With `pose_controls` and the Work profile active, hold just the index finger still briefly, then slide left or right slowly. Keep pointing as you return, then release and repeat. | Exactly one navigation per slide, none on the return and no scrolling. Open-palm swipes and ordinary finger flicks do not trigger navigation. |
 | G18 | With `kinematic`, flick and hold to scroll. Bring your fingers partway back until scrolling stops. Hold them still briefly, then flick in the opposite direction without taking your hand out of view. Repeat starting in both directions. | The return only stops scrolling. The new flick starts scrolling the other way. |
 | G19 | With `kinematic` and Work active, focus a note that isn't last in the vault. Make a quick rightward swipe, ease back slightly at the end, and repeat from rest after the cooldown. | One Next note action per swipe, none on the return. |
+| G20 | With the Work profile, pinch and release after a still hold with (a) an editor link suggestion highlighted, (b) a graph node panned under the stationary mouse pointer after releasing the pan pinch, and (c) a note highlighted in the Notes list. Use a separate pinch for each action. | (a) Complete the link without navigating, (b) open the node now beneath the pointer, (c) open the highlighted note. Repeat (a) with no suggestions: no action. |
 
 ### Gesture results log
 
 | Date | Camera | Checks run | Result | Notes |
 |---|---|---|---|---|
-| — | — | G1–G13 | not yet run | Synthetic only so far (no camera in the automated environment) |
+| — | — | G1–G20 | not yet run in automated validation | Synthetic landmarks and injected events are separate checks; user reports are summarized in [implementation history](IMPLEMENTATION_HISTORY.md). |

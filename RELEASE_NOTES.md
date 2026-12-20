@@ -12,11 +12,13 @@
   only read are saved byte-for-byte; plain-text notes stay plain text.
 - **Linked notes.** Write `[[Note]]` (with autocomplete), see **backlinks** and **#tags** in a side
   panel (`Ctrl+Shift+B`), find **broken links**, and explore an interactive **graph** (`Ctrl+G`).
+  Link to a numbered line, drag nodes to retain their positions, or create a link from the graph.
   Renaming a note offers to update the links to it, and backs up every note it changes.
 - **Modern look.** Light, dark or follow-Windows theme, toolbar, command palette
   (`Ctrl+Shift+P`), quick switcher (`Ctrl+P`), searchable offline Help (`F1`).
 - **Gestures that feel more natural.** Relaxed-hand swipes, scrolling that stops the instant you
-  relax, *pinch tap* to open the highlighted item, *pinch and drag* to move the graph, and an
+  return your fingers, opt-in slower pose controls, *pinch tap* to open a highlighted item or
+  accept a link suggestion, *pinch and drag* to move the graph, and an
   optional *palm, then fist* to pause or resume. Gestures act only on the part of the window named
   in the status bar, and never delete, discard or confirm anything.
 - **Safer data.** Crash-recovery drafts of unsaved changes, protection against overwriting edits
@@ -29,6 +31,9 @@
   now strict and based on your physical hand.
 - Creating a note could produce a confusing or colliding name; new notes are now
   `New Skrib`, `New Skrib (2)`, … using the lowest free number, and never overwrite a file.
+- Opening a note dismisses the graph; link completion stays in the source; the line gutter
+  avoids measuring every line of a large text note. Right arrow at the end of a note no longer
+  changes notes. Rich paste preserves multiline content, and search opens the live content match.
 
 ## Upgrading from 2.0
 
@@ -40,6 +45,7 @@
   recognizer cannot detect, and can reset a built-in profile.
 - Existing gesture profiles gain the new gestures; *palm, then fist* stays off until you enable it.
 - **Changed menu path:** *File › Restore current note from backup…* (was "Restore current Skrib").
+- See the [customer guide](docs/CUSTOMER_GUIDE.md) for portable ZIP and EXE installer instructions.
 
 ## Known limitations
 

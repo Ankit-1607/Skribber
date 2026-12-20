@@ -1,6 +1,7 @@
 package skrib.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static skrib.ui.SkribHarness.onFx;
 import static skrib.ui.SkribHarness.runFx;
@@ -19,6 +20,9 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.Menu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.TreeView;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.PickResult;
@@ -27,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import skrib.notes.NoteIndex;
 import skrib.ui.main.NoteTab;
 import skrib.ui.main.NoteEditorView;
 
@@ -155,14 +160,15 @@ class WorkspaceUiTest {
   }
 
   private void dismissClosePrompt(String button) throws Exception {
-    waitFor(5, () -> closePrompt() != null);
+    waitFor(5, () -> closePrompt() != null && closePrompt().getButtonTypes().stream()
+        .anyMatch(b -> b.getText().equalsIgnoreCase(button)));
+    DialogPane prompt = onFx(this::closePrompt);
     runFx(() -> {
-      DialogPane prompt = closePrompt();
       ButtonType choice = prompt.getButtonTypes().stream().filter(b -> b.getText().equalsIgnoreCase(button))
           .findFirst().orElseThrow();
       ((javafx.scene.control.Button) prompt.lookupButton(choice)).fire();
     });
-    waitFor(5, () -> closePrompt() == null);
+    waitFor(5, () -> closePrompt() != prompt);
   }
 
   private DialogPane closePrompt() {
@@ -251,6 +257,83 @@ class WorkspaceUiTest {
     waitFor(5, () -> tabCount() == 1);
     assertTrue(Files.isRegularFile(a.resolve("a1.html")));
     assertEquals(1, (int) onFx(() -> h.window().workspace().vaults().size()));
+  }
+
+  @Test
+  void closingOneVaultRemovesItsSearchHitsAndGraphNodesOnly() throws Exception {
+    Path a = Files.createDirectories(tmp.resolve("Alpha"));
+    Path b = Files.createDirectories(tmp.resolve("Beta"));
+    Path alpha = Files.writeString(a.resolve("a1.txt"), "alpha one");
+    Path beta = Files.writeString(b.resolve("b1.txt"), "beta one");
+    h = SkribHarness.start(tmp, SkribHarness.json("{'schemaVersion':2,'openVaults':['" + SkribHarness.path(a) + "','"
+        + SkribHarness.path(b) + "'],'activeVault':'" + SkribHarness.path(a) + "'}"));
+    open(alpha);
+    open(beta);
+
+    TextField search = h.lookup("#searchField");
+    var results = h.<ListView<NoteIndex.SearchHit>>lookup("#searchResults");
+    runFx(() -> {
+      h.scene().getRoot().lookupAll(".toggle-button").stream()
+          .filter(n -> n instanceof ToggleButton toggle && toggle.getText().equals("All vaults"))
+          .map(ToggleButton.class::cast).findFirst().orElseThrow().fire();
+      search.setText("one");
+      h.window().run("view.graph", skrib.actions.ActionRegistry.Source.MENU);
+    });
+    var graph = h.window().graphForTest();
+    waitFor(10, () -> results.getItems().size() == 2 && graph.model() != null && graph.model().nodes().size() == 2);
+
+    // Closing Alpha leaves Beta's editor, search hit and graph node in place.
+    runFx(() -> {
+      h.window().closeVault(h.window().workspace().byPath(a).orElseThrow());
+      assertTrue(results.getItems().isEmpty(), "old search results must disappear immediately");
+    });
+    waitFor(5, () -> tabCount() == 1);
+    assertEquals(beta, onFx(() -> current().file()));
+    waitFor(10, () -> results.getItems().stream().map(NoteIndex.SearchHit::path).toList().equals(List.of(beta))
+        && graph.model() != null && graph.model().nodes().stream().map(n -> n.title()).toList().equals(List.of("b1")));
+    runFx(search::clear);
+    treeCell("b1.txt");
+    assertEquals("alpha one", Files.readString(alpha));
+    assertEquals(1, (int) onFx(() -> h.window().workspace().vaults().size()));
+  }
+
+  @Test
+  void closingLastVaultKeepsDirtyTabUntilSaveSucceeds() throws Exception {
+    Path vault = Files.createDirectories(tmp.resolve("Vault"));
+    Path file = Files.writeString(vault.resolve("Note.txt"), "original");
+    startVault(vault);
+    treeCell("Note.txt");
+    open(file);
+    NoteTab tab = current();
+    js(tab, "Skrib.focus(); document.execCommand('insertText',false,'edited ')");
+    waitFor(5, () -> tab.isDirty());
+
+    requestCloseActiveVault();
+    dismissClosePrompt("Cancel");
+    assertEquals(tab, current());
+    treeCell("Note.txt");
+    assertEquals("original", Files.readString(file));
+
+    Files.writeString(file, "changed externally");
+    requestCloseActiveVault();
+    dismissClosePrompt("Save");
+    waitFor(5, () -> closePrompt() != null && closePrompt().getButtonTypes().stream()
+        .anyMatch(b -> b.getText().equals("Keep my version")));
+    dismissClosePrompt("Cancel");
+    assertEquals(tab, current());
+    assertTrue(onFx(tab::isDirty));
+    assertEquals("changed externally", Files.readString(file));
+
+    requestCloseActiveVault();
+    dismissClosePrompt("Save");
+    dismissClosePrompt("Keep my version");
+    waitFor(5, () -> tabCount() == 0 && h.window().workspace().vaults().isEmpty());
+    assertNull(onFx(() -> h.<TreeView<?>>lookup("#notesTree").getRoot()));
+    assertTrue(Files.readString(file).contains("edited "));
+  }
+
+  private void requestCloseActiveVault() {
+    Platform.runLater(() -> h.window().closeVault(h.window().workspace().active().orElseThrow()));
   }
 
   @Test

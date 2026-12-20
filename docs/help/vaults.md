@@ -9,8 +9,10 @@ vault (highlighted) is where new notes, imports and searches in *This vault* go.
   different path, drive-letter case or link, just selects it. Folders nested inside an open vault
   (or containing one) are refused, so a note never appears twice.
 - *Vault › New vault (folder)…* creates an empty folder and opens it.
-- *Vault › Close active vault* removes it from the sidebar. **The folder and its notes are not
-  touched.**
+- *Vault › Close active vault* removes that vault's notes from the sidebar, search results, graph,
+  and editor tabs. For unsaved edits, choose *Save*, *Don't save*, or *Cancel*. If a save fails,
+  the vault stays open. Closing never deletes the folder or its files. If the graph shows
+  placeholders, links from other open vaults can still point to the closed vault.
 
 ## Unavailable vaults
 

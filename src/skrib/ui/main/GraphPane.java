@@ -450,6 +450,7 @@ public final class GraphPane {
   private void rebuild(boolean refit) {
     long g = generation.incrementAndGet();
     boolean local = localBtn.isSelected();
+    if (localCenter != null && host.index().vault(localCenter.vaultId()).isEmpty()) localCenter = null;
     NoteKey center = localCenter != null ? localCenter : host.currentNote();
     int d = depth.getValue();
     GraphModel.Filter f = currentFilter();

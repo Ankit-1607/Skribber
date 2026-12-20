@@ -29,7 +29,7 @@
 ┌──────────────▼────────────────────────────────────────────────┴────────────────────┐
 │ gesture-worker/skrib_worker (Python 3.12, separate process)                          │
 │ camera (thread, latest-frame queue) → tracker (MediaPipe HandLandmarker, VIDEO)      │
-│   → recognizer (kinematic | temporal | legacy_static) → policy (state machine)       │
+│   → recognizer (kinematic | pose_controls | temporal | legacy_static) → policy       │
 │   → protocol writer                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -101,14 +101,17 @@ STOPPED ─start→ STARTING ─hello (protocol ok)→ RUNNING ─stop→ STOPPI
    are dropped instead of building up latency. It reconnects with exponential backoff
    (500 ms → 5 s) and reports `camera_unavailable` / `camera_lost`. DirectShow on Windows.
 2. **Tracker** (`tracker.py`): MediaPipe Tasks `HandLandmarker` in VIDEO mode, with monotonic
-   timestamps. It selects one hand deterministically (preferred hand, then score, then size) and
-   mirrors the frame if configured.
+   timestamps. It normalizes handedness and user-view coordinates for the driver input. Preview
+   mirroring does not affect recognition; only the configured physical hand is eligible when
+   `left` or `right` is selected.
 3. **Recognizer** (`recognizers/`), producing per-frame candidates `{name, confidence, value}`:
    - `kinematic` (default, no training): palm-centre trajectory in hand-size units. It segments
      strokes (onset from rest, then end of stroke) and checks distance, duration, peak speed,
-     horizontal dominance and open palm. A teleport guard rejects tracking jumps, and short gaps
-     (≤ 120 ms) are tolerated. Two raised fingers act as a scroll joystick with a dead zone,
-     smoothing and full-scale range.
+     horizontal dominance and a relaxed/open palm. A teleport guard rejects tracking jumps.
+     The live camera uses fingertip flick-and-hold scroll; stand-alone legacy kinematic configs
+     and built-in simulation use a two-finger scroll joystick.
+   - `pose_controls`: held two-finger movement scrolls, and an armed one-finger slide navigates.
+     Useful when rapid flicks or swipes are hard to perform.
    - `temporal`: numpy inference of a trained bundle (`linear`, `mlp`, `random_forest`, `tcn`,
      `gru`) over a landmark window. The metadata (feature schema, encoding, labels) is validated
      at load. See [MODEL.md](MODEL.md).
@@ -140,7 +143,9 @@ STOPPED ─start→ STARTING ─hello (protocol ok)→ RUNNING ─stop→ STOPPI
 - **Recovery drafts**: unsaved editor content is copied atomically to `drafts\` about 2 s after
   typing stops and removed on save or explicit discard. Drafts found at startup are offered for
   restore as unsaved edits; note files are not touched until the user saves.
-- **Per-vault data**: only `attachments\` (on first image insert). The link index is in memory.
+- **Per-vault data**: image insert creates `attachments\`; the link index is in memory.
+  Explicitly moved graph positions live in the profile settings under the corresponding vault.
+  Link engine identity can read `.skrib\vault.json` if present; read-only scanning creates nothing.
 - **Deletion**: notes and folders are deleted only after confirmation, and go to the Recycle Bin where the OS supports it. Deleting the open vault root is refused.
 
 ## 7. Packaging

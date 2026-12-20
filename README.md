@@ -8,6 +8,9 @@ frames and hand landmarks never leave the device, and Skrib makes no network con
 Every gesture action also has a keyboard shortcut or menu entry (press **F1** for Help), so Skrib
 works fully without a camera.
 
+**Start here:** [Customer guide](docs/CUSTOMER_GUIDE.md) ·
+[Developer and QA handbook](docs/DEVELOPER_QA_GUIDE.md)
+
 ## Features
 
 - **Several vaults at once.** Each vault is a folder; the sidebar shows them with colour and
@@ -32,9 +35,10 @@ works fully without a camera.
   the status bar (editor, notes list, search, vaults, backlinks, graph):
   - **Swipe left / right** (open or relaxed hand): next / previous item. Each swipe triggers once;
     the return stroke is ignored.
-  - **Two raised fingers held up or down**: continuous scroll that stops the moment you relax.
-  - **Pinch tap**: open the highlighted item (never in the editor). **Pinch and drag**: pan the
-    graph. **Palm, then fist**: pause/resume (opt-in).
+  - **Flick and hold fingertips** with a still wrist to scroll, then bring them back to stop.
+    For slower, held movements, opt into `pose_controls`.
+  - **Pinch tap**: open the highlighted item, accept the editor's active link suggestion, or open
+    a graph node. **Pinch and drag**: pan the graph. **Palm, then fist**: pause/resume (opt-in).
   - Never deletes, never discards unsaved changes, never acts behind a dialog or when Skrib is not
     the focused window. Pause key `F8`, guided setup, diagnostics with latency breakdown.
   - The worker is supervised (handshake, heartbeat, restart with backoff, clean stop) and never
@@ -58,7 +62,7 @@ development; packaged builds bundle everything).
 ```powershell
 # 1. Gesture worker environment (once)
 cd gesture-worker
-py -3.12 -m venv .venv                      # or: uv venv --python 3.12 .venv
+py -3.12 -m venv .venv                      # or: uv venv --seed --python 3.12 .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python scripts\fetch_models.py  # downloads hand_landmarker.task, verifies SHA-256
 .venv\Scripts\python -m skrib_worker --self-test
@@ -85,8 +89,8 @@ To keep test runs away from your real settings, point Skrib at a scratch folder 
 ## Tests
 
 ```powershell
-.\mvnw.cmd -B verify                               # Java: 152 tests (incl. a real Python-worker end-to-end test)
-.\mvnw.cmd -B test -Pui-tests                      # + 31 desktop UI acceptance tests (TestFX, temp vaults)
+.\mvnw.cmd -B verify                               # Java unit and process integration tests
+.\mvnw.cmd -B test -Pui-tests                       # also include JavaFX/TestFX desktop tests
 cd gesture-worker; .venv\Scripts\python -m pytest -q  # Python: worker + ML tooling tests
 ```
 
@@ -97,17 +101,22 @@ See [docs/TESTING.md](docs/TESTING.md) for the test inventory and the latest res
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\package.ps1            # app image + zip
 powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -SkipWorker # reuse an existing frozen worker
-powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Installer  # also an .msi (needs WiX 3 on PATH)
+powershell -ExecutionPolicy Bypass -File packaging\package.ps1 -Installer  # also an EXE installer (WiX 3)
 ```
 
 Output: `dist\Skrib\Skrib.exe`, a self-contained app image with its own Java runtime and the
 frozen gesture worker, plus `dist\Skrib-<version>-windows-x64.zip` with a SHA-256 hash. It needs no
-Java or Python installed.
+Java or Python installed. See the [release runbook](docs/DEVELOPER_QA_GUIDE.md#4-build-the-windows-distributions)
+for the installer-only/MSI commands and verification steps.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
+| [Customer guide](docs/CUSTOMER_GUIDE.md) | Install or extract, learn the app, use gestures, protect your notes |
+| [Developer and QA handbook](docs/DEVELOPER_QA_GUIDE.md) | Architecture, source map, build and release commands, QA runbook |
+| [Test catalog](docs/TEST_CATALOG.md) | Every automated test family and case, source files, what each proves |
+| [Implementation history](docs/IMPLEMENTATION_HISTORY.md) | Hurdles from project chats, decisions and validation gaps |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, threads, worker lifecycle, persistence, risks |
 | [docs/help/](docs/help/) | User help: the same files are shown in the app (`F1`) |
 | [docs/EDITOR.md](docs/EDITOR.md) | Editor choice, formats, links, security, limitations |

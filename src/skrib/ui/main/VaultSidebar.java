@@ -208,7 +208,11 @@ public final class VaultSidebar {
     vaultList.getSelectionModel().select(active);
     suppress = false;
     vaultList.refresh();
-    if (vaults.isEmpty()) showEmpty("No vault open.\nUse the + button or Vault › Open Vault… to add a folder of notes.");
+    if (vaults.isEmpty()) {
+      clearTree(null);
+      clearSearchResults();
+      showEmpty("No vault open.\nUse the + button or Vault › Open Vault… to add a folder of notes.");
+    }
   }
 
   private final class VaultCell extends ListCell<Workspace.Vault> {
@@ -246,7 +250,7 @@ public final class VaultSidebar {
       ContextMenu m = new ContextMenu();
       m.getItems().addAll(item("Rename display name…", v, "rename"), item("Show in Explorer", v, "reveal"));
       if (!v.status().usable()) m.getItems().add(item("Locate folder…", v, "locate"));
-      m.getItems().addAll(new SeparatorMenuItem(), item("Close vault (keeps the folder)", v, "close"));
+      m.getItems().addAll(new SeparatorMenuItem(), item("Close vault", v, "close"));
       setContextMenu(m);
     }
 
@@ -275,11 +279,22 @@ public final class VaultSidebar {
   }
 
   public void showUnavailable(Workspace.Vault v) {
+    clearTree(v);
+    showEmpty(v.name() + ": " + v.status().label + ".\n" + v.root() + "\n\nRight-click the vault to locate the folder or close it.");
+  }
+
+  public void showLoading(Workspace.Vault v) {
+    clearTree(v);
+    showEmpty("Loading notes…");
+  }
+
+  private void clearTree(Workspace.Vault v) {
     shownVault = v;
     items.clear();
+    suppress = true;
     tree.setRoot(null);
-    notesHeader.setText("NOTES — " + v.name().toUpperCase());
-    showEmpty(v.name() + ": " + v.status().label + ".\n" + v.root() + "\n\nRight-click the vault to locate the folder or close it.");
+    suppress = false;
+    notesHeader.setText(v == null ? "NOTES" : "NOTES — " + v.name().toUpperCase());
   }
 
   public Workspace.Vault shownVault() { return shownVault; }
@@ -423,6 +438,10 @@ public final class VaultSidebar {
 
   public void clearSearch() {
     search.clear();
+    clearSearchResults();
+  }
+
+  public void clearSearchResults() {
     results.getItems().clear();
     results.setVisible(false);
     showContent();

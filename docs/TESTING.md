@@ -1,5 +1,9 @@
 # Testing
 
+For the source of every test and an explanation of its assertions, see the
+[QA test catalog](TEST_CATALOG.md). For full setup, packaging and manual release acceptance,
+see the [developer and QA handbook](DEVELOPER_QA_GUIDE.md).
+
 ## Commands
 
 ```powershell
@@ -36,49 +40,34 @@ interval, because absence cannot be awaited.
 CI (`.github/workflows/ci.yml`) runs the default Java build and the Python suite on
 `windows-latest` for every push and pull request.
 
-## Latest results (2026-12-25, Windows 11, JDK 21.0.7, CPython 3.12.16)
+## Release build results (Windows 11, JDK 21.0.7, CPython 3.12.16)
 
 | Suite | Result |
 |---|---|
-| Java default (`mvnw -B verify`) | **163 tests, 0 failures, 0 errors, 0 skipped** |
-| Java with UI tests (`mvnw -B test -Pui-tests`) | **218 tests, 0 failures, 0 errors, 0 skipped** |
-| Python (`pytest`) | **220 passed**, 0 failed |
+| Java default (`mvnw -B clean package`, via packaging) | **164 tests, 0 failures, 0 errors, 0 skipped** |
+| Java including UI (`mvnw -B test -Pui-tests,headless`) | **220 passed, 1 error, 0 skipped**; `WorkspaceUiTest#twoVaultsTabsSaveCloseAndRestore` timed out waiting for the note to become clean after Ctrl+S |
+| Python (`pytest`) | **247 passed**, 0 failed; the estimator export parity test emits a scikit-learn convergence warning |
 | Gesture evaluation (synthetic) | all 20 targets met ([reports/gesture_eval_synthetic.md](reports/gesture_eval_synthetic.md)) |
+| Portable ZIP smoke | SHA-256 matched; archive extracted, JAR matched the build, and extracted worker self-test reported OK. The packaged app started the bundled worker and received simulated swipes; no worker remained after force-closing the test instance. The session did not expose a window handle, so visible actions and normal window close were not verified. |
+| Windows EXE and MSI | Both built and matched their SHA-256 sidecars. The EXE has a Windows executable header; the MSI opened read-only with the expected product name, version and upgrade code. Neither was installed in this session. |
 
-`EditorLayoutUiTest` was also run at Windows display scaling 100 %, 125 % and 150 %
-(`-Dglass.win.uiScale`). One flaky case was seen and fixed during this work: `HelpUiTest` sends a
-real F1 key press, which can be lost while Windows is still moving focus to the test window; the
-test now waits for focus and retries the key press.
+The headless save timeout was also reported on unchanged source in an earlier session. It is not
+a passing desktop result; rerun with `-Pui-tests` on a dedicated interactive Windows desktop.
+Earlier desktop runs exercised `EditorLayoutUiTest` at 100%, 125% and 150% Windows display scaling.
+`HelpUiTest` waits for focus and retries F1 because Windows can lose a key press during focus transfer.
 
-## Inventory (Java, `test/java`)
+The source-backed [test catalog](TEST_CATALOG.md) lists default Java tests, UI tests, the
+benchmark, Python tests, and the manual acceptance matrix.
 
-| Class | Tests | Covers |
-|---|---|---|
-| `workspace.WorkspaceTest` | 9 | Canonical identity (case, `..`, junctions), overlap refusal, status, relocate, restore of missing vaults |
-| `settings.SettingsTest` | 15 | Defaults, legacy import, schema 1 → 2 migration, corrupt file preserved, sanitising, profiles, shortcut upgrades never reset custom keys |
-| `actions.ActionRegistryTest` | 5 | Destructive vs. gesture-safe, gesture source refused for unsafe actions, palette ranking |
-| `notes.NotesTest` | 20 | Atomic writes, backups, names (`New Skrib (N)`, case-insensitive, no overwrite), scan/sort, search, export/import |
-| `notes.DraftStoreTest`, `notes.VaultToolsTest` | 2 + 5 | Recovery drafts (Unicode, case-insensitive identity, corrupt kept); verified ZIP backup, cancel leaves nothing, unused attachments (relative/encoded/Markdown refs), export folder never reused, Markdown images/code |
-| `links.*` (4 classes), `graph.GraphTest` | 29 + 8 | Link syntax and tags, resolution rules, incremental index, rename planning/applying, read-only operations never write into vaults, graph filters, local graph, layout determinism/cancel |
-| `editor.NoteEditor*` (3 classes) | 22 | Byte-exact round trip, legacy markup, Unicode/emoji/RTL, active content read-only, links, autocomplete, IME, checklists, find/replace, images restricted to the vault, full-height fill |
-| `help.HelpContentTest` | 6 | Packaged help byte-identical to `docs/help`, links resolve, settings tabs named in help exist, escaping, search ranking, live shortcut table |
-| `gesture.GestureTest`, `gesture.GestureDispatchTest` | 10 + 10 | Scroll controller, profiles, rate limit; value-0 stop without tail, pinch-pan deltas (no jump, watchdog), select, opt-in pause toggle (works while paused, never resumes behind a dialog), new event fields, latency stats |
-| `ipc.ProtocolTest` | 16 | Message validation, seq guard, command envelope |
-| `worker.*` (3 classes) | 14 | Lifecycle with a fake worker (handshake, heartbeat, crash/restart budget, hung worker, kill of child processes), packaged-worker resolution, real Python worker end to end |
-| **UI** `ui.EditorLayoutUiTest` | 2 | Editor fills ≥ 97 % of its area at several sizes, maximised, sidebar hidden; last line reachable |
-| **UI** `ui.WorkspaceUiTest` | 2 | Two vaults, tabs with vault identity, Ctrl+S to disk, case-variant path not reopened, dark theme, restart restores vaults/tabs/theme, close keeps folder; missing vault shown, not dropped |
-| **UI** `ui.NamingUiTest` | 1 | New-note dialog suggests the lowest free `New Skrib (N)` (case-insensitive across types), refuses taken names, never overwrites |
-| **UI** `ui.LinksUiTest` | 1 | Backlinks, tags, cross-vault links, broken-links view, rename with link update and backups (code untouched), graph zoom, gesture pan, select-to-open, tag filter |
-| **UI** `ui.GestureUiTest` | 1 | Production gesture path: context routing (notes list vs. editor), select ignored in editor, scroll stops on the value-0 update, pan outside graph does nothing, modal dialog blocks everything, opt-in pause; app-side latency measurement pass |
-| **UI** `ui.RecoveryUiTest` | 3 | Crash → restore as unsaved → save; draft of a deleted note becomes a new note without overwriting; "decide later" keeps drafts, discard needs a second confirmation |
-| **UI** `ui.HelpUiTest` | 2 | F1 opens Help, section search with highlighting, live shortcuts, topic links; every `Menu › Item` path quoted in Help exists in the real menus |
+The 2.1.0 distributions were built from app/worker source revision
+`73cff16a69360d69054d964bea1df3684bb7d4d7` with JDK 21.0.7, PyInstaller 6.22.3 and
+WiX 3.14.1 (installers). SHA-256 sidecars are in the Git-ignored `dist` directory.
 
-Python tests (`gesture-worker/tests`) cover config validation, the protocol, handedness and hand
-selection, the kinematic recognizer (relaxed swipes, scroll, pinch-pan, select, pause toggle,
-rejections; finger-motion replays: flick → sustained hold → stop on return in both directions at
-15/30/60 fps and both hands, repeats without hand loss, fast return without reversal, 4 s hold,
-stop on hand loss / pause with no self-restart, swipe after scroll release), the policy state machine (release grace, value-0 stop, pause passthrough), the worker
-as a subprocess, and the ML tooling.
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| `Skrib-2.1.0-windows-x64.zip` | 233,648,496 | `A81704D64C562B06AE57DBD6E4BAEFC62C849289755393F9CA496A56FAECF663` |
+| `Skrib-2.1.0.exe` | 235,209,728 | `48BACC8AFF6C294452ED9AC4935F1A84A00F512270CE5FD0F918A59F30F2C366` |
+| `Skrib-2.1.0.msi` | 234,641,437 | `DAC73B4895F3D6E44A2DEB30DDDEE01B4442DE989B46663053BDF8AEDBD312F9` |
 
 ## Measured performance
 
@@ -91,20 +80,14 @@ as a subprocess, and the ML tooling.
 
 ## Not yet tested (honest gaps)
 
-- **Flick-and-hold scrolling and relaxed swipes on a real webcam**: the replay tests above use
-  synthetic landmarks with synthetic jitter. They show the logic is right, not that it works with a
-  real hand and camera; that needs G5, G5b, G5c, G12–G14 in REAL_CAMERA_CHECKS.md.
-- **Real camera**: no camera session was run during this upgrade. Recognition, handedness with a
-  real hand, and the new pinch gestures are verified on synthetic landmarks and injected events
-  only. The manual checklist is [REAL_CAMERA_CHECKS.md](REAL_CAMERA_CHECKS.md) (H1–H6, G1–G14, including G5/G5b/G5c for flick-and-hold scrolling).
+- **Real camera:** no controlled camera session was run for these results. Replays validate
+  recognizer logic and injected events validate UI routing, not recognition of real hands.
+  Run [the manual checklist](REAL_CAMERA_CHECKS.md) (H1–H6 and G1–G20), including relaxed
+  swipes, flick-and-hold/re-arm, pose controls, and pinch selection in each context.
 - **End-to-end latency with a camera** (camera → visible action) is not measured; the app-side and
   worker-side parts are measured separately.
 - **Screen readers**: accessible texts are set on lists, tabs and the graph canvas, but no screen
   reader session was run.
-- **Packaged build**: `packaging\package.ps1` built `dist\Skrib-2.1.0-windows-x64.zip`
-  (230,400,739 bytes, SHA-256 file alongside). Smoke test of the extracted build with an isolated
-  `SKRIB_HOME` and simulated gestures: the frozen worker's `--self-test` reports ok; the window
-  appeared about 4.3 s after start; the bundled worker was running about 1 s later and its events
-  reached the app. After force-closing `Skrib.exe` no Skrib or worker process remained. Not
-  checked: a real camera, installation on a clean machine without a JDK. The bundled worker still
-  reports its own version as 2.0.0 (protocol v1 unchanged).
+- **Clean Windows installation:** install/upgrade/uninstall and portable launch on a machine
+  without Java or Python require an isolated Windows test machine. The bundled worker reports
+  its own version (2.0.0) independently of the app version; the protocol is still v1.

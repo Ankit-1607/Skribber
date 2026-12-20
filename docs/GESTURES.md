@@ -107,14 +107,20 @@ synthetic benchmark below reports the legacy mode, not live camera accuracy for 
 
 | context | swipe_left / right | scroll | pinch_pan | select | pause_toggle |
 |---|---|---|---|---|---|
-| note editor / reader | previous / next note (or tab) | scroll the note | — (ignore) | — (ignore) | toggle pause |
-| note list / search results | previous / next page or section | scroll the list | — | open the highlighted note | toggle pause |
-| graph / canvas | previous / next note | zoom stays on keyboard/mouse; scroll = scroll | pan the view by Δdx, Δdy × gain | open the focused node | toggle pause |
-| dialogs / settings | — | scroll | — | — | toggle pause |
+| note editor / reader | next / previous note | scroll the note | — (ignore) | accept the highlighted wiki-link suggestion, otherwise no action | toggle pause |
+| note list / search results | next / previous highlighted item | scroll the list | — | open the highlighted note (or toggle highlighted folder) | toggle pause |
+| graph / canvas | next / previous selection | zoom stays on keyboard/mouse | pan the view by Δdx, Δdy × gain | open the node under the pointer or the selected node as fallback | toggle pause |
+| modal dialogs / settings | — | — | — | — | — |
 
-`select` must only activate the currently focused or highlighted item, never delete, move or close.
+`select` must only activate a contextual item, never delete, move or close. The graph hit-tests
+the current transform even when panning moved a node under a stationary pointer.
 `pause_toggle` should be off by default (opt-in in settings), because the palm-then-fist sequence is
 easy to do but not obvious.
+
+`pose_controls` is an opt-in alternative: a held two-finger pose scrolls with whole-hand
+vertical displacement; a held point pose arms one navigation slide, and lowering the finger
+re-arms it. It retains pinch and the optional palm-then-fist sequence. See the
+[customer guide](CUSTOMER_GUIDE.md#try-hands-free-control-optional) and camera checks G16/G17.
 
 ## Synthetic results (summary)
 

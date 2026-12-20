@@ -907,21 +907,58 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     ioThen(() -> Files.createDirectory(dir), created -> openVault(created), "The vault folder could not be created (it may already exist).");
   }
 
+  private Workspace.Vault vaultClosePrompt;
+
   /** Close a vault: resolves unsaved tabs first; never touches the folder. */
   public boolean closeVault(Workspace.Vault v) {
+    if (!workspace.vaults().contains(v)) return false;
     List<NoteTab> mine = tabsOf(v);
-    if (!resolveUnsaved(mine, "Close vault \"" + v.name() + "\"")) return false;
-    for (NoteTab t : mine) removeTab(t);
-    Settings.VaultEntry e = entry(v);
-    e.expanded = new ArrayList<>(v == sidebar.shownVault() ? sidebar.expandedFolders() : new HashSet<>(e.expanded));
-    vaultStates.remove(v.key());
-    links.closeVault(v);
-    Optional<Workspace.Vault> next = workspace.close(v);
-    refreshVaultList();
-    next.ifPresentOrElse(this::showVault, () -> sidebar.setVaults(workspace.vaults(), null));
-    persistSession();
-    flash("Closed vault " + v.name() + " (folder kept)");
+    if (vaultSaveInProgress(mine)) return false;
+    List<NoteTab> dirty = mine.stream().filter(NoteTab::isDirty).toList();
+    if (dirty.isEmpty()) {
+      finishCloseVault(v);
+      return true;
+    }
+    Optional<ButtonType> choice;
+    vaultClosePrompt = v;
+    try {
+      choice = askUnsaved(dirty, "Close vault \"" + v.name() + "\"");
+    } finally {
+      vaultClosePrompt = null;
+    }
+    if (choice.isEmpty() || vaultSaveInProgress(tabsOf(v))) return false;
+    if (choice.get() == Dialogs.DISCARD) {
+      finishCloseVault(v);
+    } else {
+      afterSuccessfulSaves(dirty, true, () -> {
+        if (tabsOf(v).stream().anyMatch(NoteTab::isDirty)) {
+          flash("A Skrib changed while saving. Close the vault again when ready.");
+        } else finishCloseVault(v);
+      });
+    }
     return true;
+  }
+
+  private boolean vaultSaveInProgress(List<NoteTab> mine) {
+    if (mine.stream().noneMatch(t -> t.saving)) return false;
+    flash("A Skrib is still saving. Close the vault again when ready.");
+    return true;
+  }
+
+  private void finishCloseVault(Workspace.Vault v) {
+    if (!workspace.vaults().contains(v)) return;
+    Settings.VaultEntry e = entry(v);
+    if (v == sidebar.shownVault()) e.expanded = new ArrayList<>(sidebar.expandedFolders());
+    vaultStates.remove(v.key());
+    workspace.close(v);
+    sidebar.clearSearchResults();
+    refreshSearch();
+    links.closeVault(v);
+    tabsOf(v).forEach(this::removeTab);
+    refreshVaultList();
+    workspace.active().ifPresent(this::showVault);
+    persistSession();
+    flash("Closed vault " + v.name());
   }
 
   private void refreshVaultList() {
@@ -952,7 +989,7 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     if (st != null && st.root != null) {
       Path sel = currentTab() != null && currentTab().vault() == v ? currentTab().file() : null;
       sidebar.showTree(v, st.root, new HashSet<>(entry(v).expanded), sel);
-    }
+    } else sidebar.showLoading(v);
     if (sidebar.isSearching()) searchDebounce.playFromStart();
   }
 
@@ -982,6 +1019,9 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
       if (workspace.active().orElse(null) == v) {
         Path sel = select != null ? select : (currentTab() != null && currentTab().vault() == v ? currentTab().file() : null);
         sidebar.showTree(v, node, new HashSet<>(entry(v).expanded), sel);
+      }
+      if (!pendingSearchQuery.isEmpty() && (sidebar.searchAllVaults() || workspace.active().orElse(null) == v)) {
+        refreshSearch();
       }
     }));
   }
@@ -1780,15 +1820,20 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     if (choice.get() == Dialogs.DISCARD) {
       remove.run();
     } else {
-      List<CompletableFuture<Boolean>> saves = dirty.stream().map(t -> saveTab(t, !settings().autosave)).toList();
-      CompletableFuture.allOf(saves.toArray(CompletableFuture<?>[]::new)).thenRun(() -> {
-        if (saves.stream().anyMatch(save -> !save.join())) return;
+      afterSuccessfulSaves(dirty, !settings().autosave, () -> {
         if (closing.stream().anyMatch(t -> tabs.getTabs().contains(t) && t.isDirty())) {
           flash("A Skrib changed while saving. Close it again when ready.");
         } else remove.run();
       });
     }
     return true;
+  }
+
+  private void afterSuccessfulSaves(List<NoteTab> dirty, boolean manual, Runnable onSaved) {
+    List<CompletableFuture<Boolean>> saves = dirty.stream().map(t -> saveTab(t, manual)).toList();
+    CompletableFuture.allOf(saves.toArray(CompletableFuture<?>[]::new)).thenRun(() -> {
+      if (saves.stream().allMatch(CompletableFuture::join)) onSaved.run();
+    });
   }
 
   private void removeTab(NoteTab t) {
@@ -1980,7 +2025,8 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
         s[1] = now;
         continue;
       }
-      if (settings().autosave && t.isDirty() && !t.saving && !t.externallyChanged && now - s[1] >= settings().autosaveDelayMs) {
+      if (settings().autosave && t.vault() != vaultClosePrompt && t.isDirty() && !t.saving
+          && !t.externallyChanged && now - s[1] >= settings().autosaveDelayMs) {
         s[1] = now + 3_600_000L; // don't retry every tick if it fails
         saveTab(t, false).thenAccept(ok -> s[1] = System.currentTimeMillis());
       }
@@ -2646,9 +2692,13 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
 
   @Override public void searchChanged(String query, boolean allVaults) {
     pendingSearchQuery = query;
+    refreshSearch();
+    persistSession();
+  }
+
+  private void refreshSearch() {
     searchGeneration.incrementAndGet();
     searchDebounce.playFromStart();
-    persistSession();
   }
 
   private void runSearch() {
@@ -2656,6 +2706,10 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     int gen = searchGeneration.incrementAndGet();
     if (q.isEmpty()) {
       sidebar.clearSearch();
+      return;
+    }
+    if (workspace.vaults().isEmpty()) {
+      sidebar.clearSearchResults();
       return;
     }
     boolean all = sidebar.searchAllVaults();
