@@ -2757,7 +2757,6 @@ public final class MainWindow implements VaultSidebar.Listener, GestureControlle
     context.saveSettingsAsync();
   }
 
-  public boolean isSidebarVisible() { return sidebarVisible; }
 
   private void zoomBy(double f) {
     setZoom((currentTab() != null ? currentTab().editor().getZoom() : settings().zoom) * f);

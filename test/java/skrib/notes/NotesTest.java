@@ -194,6 +194,12 @@ class NotesTest {
     Set<Path> pinned = Set.of(v.resolve("b.html").toAbsolutePath().normalize());
     List<String> byPin = NoteIndex.scan(v, NoteIndex.Sort.NAME, pinned).children().stream().map(NoteIndex.Node::name).toList();
     assertEquals(List.of("Sub", "b.html", "A.html"), byPin);
+    Set<Path> olderPinned = Set.of(v.resolve("A.html"));
+    assertEquals(List.of("Sub", "A.html", "b.html"), NoteIndex.scan(v, NoteIndex.Sort.MODIFIED, olderPinned)
+        .children().stream().map(NoteIndex.Node::name).toList());
+    Files.setLastModifiedTime(v.resolve("A.html"), FileTime.fromMillis(9_000_000));
+    assertEquals(List.of("Sub", "A.html", "b.html"), NoteIndex.scan(v, NoteIndex.Sort.MODIFIED, Set.of())
+        .children().stream().map(NoteIndex.Node::name).toList());
   }
 
   @Test

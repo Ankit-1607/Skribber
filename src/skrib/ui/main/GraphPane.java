@@ -13,7 +13,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 import javafx.application.Platform;
-import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.geometry.VPos;
@@ -132,7 +131,6 @@ public final class GraphPane {
   private ForceLayout.Point dragPosition;
   private NoteKey localCenter;
   private boolean layoutRunning;
-  private long lastBuildMillis;
   private boolean suppressList;
 
   public GraphPane(Host host) {
@@ -235,7 +233,7 @@ public final class GraphPane {
           setText(null);
           return;
         }
-        int deg = model == null ? 0 : model.neighbours(n.id()).size();
+        int deg = model == null ? 0 : model.degree(n.id());
         setText(label(n) + "  ·  " + deg + " link" + (deg == 1 ? "" : "s"));
       }
     });
@@ -414,8 +412,6 @@ public final class GraphPane {
 
   public GraphModel model() { return model; }
 
-  public String selectedId() { return selected; }
-
   public double scale() { return scale; }
 
   public double[] translation() { return new double[] {tx, ty}; }
@@ -514,7 +510,6 @@ public final class GraphPane {
       positions.put(draggedNote, dragPosition);
     }
     layoutRunning = stillRefining;
-    lastBuildMillis = buildMs;
     // tags
     String chosen = tag.getValue();
     List<String> tagItems = new ArrayList<>();
@@ -805,7 +800,7 @@ public final class GraphPane {
       boolean isFocus = node.id().equals(focus);
       boolean isSel = node.id().equals(selected);
       boolean isNear = near.contains(node.id());
-      double r = baseR * (isFocus || isSel ? 1.6 : 1) + Math.min(4, Math.log1p(model.neighbours(node.id()).size()));
+      double r = baseR * (isFocus || isSel ? 1.6 : 1) + Math.min(4, Math.log1p(model.degree(node.id())));
       Color c = node.kind() == GraphModel.Kind.NOTE ? vaultColor(node.vaultId()) : Color.GRAY;
       if (focus != null && !isFocus && !isNear) c = c.deriveColor(0, 0.6, 1, 0.45);
       if (node.kind() == GraphModel.Kind.NOTE) {
@@ -840,33 +835,10 @@ public final class GraphPane {
     };
   }
 
-  /** Data shown to tests and diagnostics. */
-  public String statusText() { return status.getText(); }
-
-  long lastBuildMillis() { return lastBuildMillis; }
-
-  /** For the tag combo in tests. */
-  public ComboBox<String> tagBox() { return tag; }
-
-  /** All tags currently offered (without "Any tag"). */
-  public List<String> tagChoices() {
-    List<String> l = new ArrayList<>(tag.getItems());
-    l.remove(ANY_TAG);
-    return FXCollections.observableArrayList(l);
-  }
-
   public void setLocal(boolean local) {
     boolean recenter = local && localBtn.isSelected() && localCenter != null;
     localCenter = null;
     (local ? localBtn : globalBtn).setSelected(true);
     if (recenter) rebuild(true);
-  }
-
-  public void setDepth(int d) {
-    depth.getValueFactory().setValue(d);
-  }
-
-  public void setTitleFilter(String q) {
-    filter.setText(q);
   }
 }

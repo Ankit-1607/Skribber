@@ -4,7 +4,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +45,7 @@ public final class GestureService implements AutoCloseable {
   private volatile Settings settings;
   /** finger_motion setting the current worker was launched with (live config must match it). */
   private volatile boolean workerFingerMotion;
-  private volatile String simulateScenario = firstNonBlank(System.getProperty("skrib.simulate"), System.getenv("SKRIB_SIMULATE"));
+  private final String simulateScenario = firstNonBlank(System.getProperty("skrib.simulate"), System.getenv("SKRIB_SIMULATE"));
 
   private static String firstNonBlank(String a, String b) {
     return (a != null && !a.isBlank()) ? a : (b != null && !b.isBlank() ? b : null);
@@ -74,7 +73,6 @@ public final class GestureService implements AutoCloseable {
   public void removeMessageListener(Consumer<Protocol.Message> l) { messageListeners.remove(l); }
 
   /** For demos and tests without a camera: -Dskrib.simulate=demo. */
-  public void setSimulateScenario(String scenario) { simulateScenario = scenario; }
 
   public void start() {
     dispatcher.setPaused(false);
@@ -227,5 +225,4 @@ public final class GestureService implements AutoCloseable {
     for (Consumer<Status> l : statusListeners) ui.execute(() -> l.accept(next));
   }
 
-  public static Duration staleAfter() { return Duration.ofSeconds(3); }
 }

@@ -392,11 +392,6 @@ public final class VaultSidebar {
     return true;
   }
 
-  public void refreshCells() {
-    tree.refresh();
-    vaultList.refresh();
-  }
-
   private final class NoteCell extends TreeCell<Path> {
     @Override protected void updateItem(Path p, boolean emptyCell) {
       super.updateItem(p, emptyCell);
@@ -423,10 +418,6 @@ public final class VaultSidebar {
   }
 
   public boolean searchAllVaults() { return scopeAll.isSelected(); }
-
-  public void setSearchAllVaults(boolean all) {
-    (all ? scopeAll : scopeVault).setSelected(true);
-  }
 
   public void showResults(List<NoteIndex.SearchHit> hits, String query) {
     results.getItems().setAll(hits);
@@ -462,8 +453,6 @@ public final class VaultSidebar {
     results.getSelectionModel().select(next);
     results.scrollTo(Math.max(0, next - 3));
   }
-
-  public NoteIndex.SearchHit selectedHit() { return results.getSelectionModel().getSelectedItem(); }
 
   private void showEmpty(String text) {
     empty.setText(text);

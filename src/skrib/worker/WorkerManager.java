@@ -72,7 +72,6 @@ public final class WorkerManager {
   private ScheduledFuture<?> heartbeatTask;
   private final AtomicLong lastMessageNanos = new AtomicLong();
   private final AtomicLong malformed = new AtomicLong();
-  private final AtomicLong received = new AtomicLong();
   private volatile long startedAtMillis;
   private volatile String lastError = "";
 
@@ -92,7 +91,6 @@ public final class WorkerManager {
   public int restarts() { synchronized (lock) { return restarts; } }
   public long malformedLines() { return malformed.get(); }
   public long rejectedMessages() { return guard.rejected(); }
-  public long receivedMessages() { return received.get(); }
   public String lastError() { return lastError; }
   public long uptimeMillis() { return startedAtMillis == 0 ? 0 : System.currentTimeMillis() - startedAtMillis; }
 
@@ -220,7 +218,6 @@ public final class WorkerManager {
         if (!isCurrent(gen)) return;
         if (!guard.accept(m.seq())) continue;
         lastMessageNanos.set(System.nanoTime());
-        received.incrementAndGet();
         if ("hello".equals(m.type())) onHello(gen, m);
         if ("error".equals(m.type())) {
           lastError = m.str("message", "");

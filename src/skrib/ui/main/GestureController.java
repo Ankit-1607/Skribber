@@ -177,10 +177,6 @@ public final class GestureController implements ActionHandler {
     return m == null ? null : m.get(intent);
   }
 
-  public void setRoute(UiContext ctx, GestureAction intent, String actionId) {
-    routes.get(ctx).put(intent, actionId);
-  }
-
   @Override
   public void perform(GestureAction action, String sourceGesture) {
     UiContext ctx = targets.currentContext();

@@ -7,8 +7,10 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
@@ -50,14 +52,19 @@ public final class NoteIndex {
     return new Node(dir, true, children);
   }
 
-  static Comparator<Node> comparator(Sort sort, Set<Path> pinned) {
+  private static Comparator<Node> comparator(Sort sort, Set<Path> pinned) {
     Comparator<Node> dirsFirst = Comparator.comparing(n -> !n.directory());
     Comparator<Node> pinnedFirst = Comparator.comparing(n -> !pinned.contains(n.path().toAbsolutePath().normalize()));
     Comparator<Node> byName = Comparator.comparing(n -> n.name().toLowerCase(Locale.ROOT));
     Comparator<Node> order = switch (sort) {
       case NAME -> byName;
       case NAME_DESC -> byName.reversed();
-      case MODIFIED -> Comparator.comparing((Node n) -> modified(n.path())).reversed().thenComparing(byName);
+      case MODIFIED -> {
+        // Each entry's timestamp is read at most once per directory sort.
+        Map<Path, FileTime> times = new HashMap<>();
+        yield Comparator.comparing((Node n) -> times.computeIfAbsent(n.path(), NoteIndex::modified))
+            .reversed().thenComparing(byName);
+      }
     };
     return dirsFirst.thenComparing(pinnedFirst).thenComparing(order);
   }

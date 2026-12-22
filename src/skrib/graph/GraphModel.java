@@ -218,6 +218,11 @@ public final class GraphModel {
     return Collections.unmodifiableSet(adjacency.getOrDefault(id, Set.of()));
   }
 
+  /** Number of direct neighbours, without creating a view of the neighbour set. */
+  public int degree(String id) {
+    return adjacency.getOrDefault(id, Set.of()).size();
+  }
+
   /** Node ids that differ between two models (added, removed, or with changed edges). */
   public static Set<String> changedNodes(GraphModel before, GraphModel after) {
     Set<String> changed = new HashSet<>();

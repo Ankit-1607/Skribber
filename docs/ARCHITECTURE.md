@@ -49,6 +49,9 @@ gestures off, no Python process exists.
 | `skrib.editor` | `NoteEditor`: a local HTML/JS page in a WebView (no CDN, no Java bridge exposed to the page; messages via `window.status`). Sanitises active content (opens such notes read-only), keeps unedited notes byte-exact, `[[link]]` decoration and autocomplete, find/replace, attachments via the host. See [EDITOR.md](EDITOR.md). |
 | `skrib.links`, `skrib.graph` | Pure Java link engine: parser (links, tags, code exclusion), thread-safe incremental `LinkIndex` with resolution rules, `RenameRefactor` (plan/apply with backups, never overwrites outside edits), graph model with filters and a bounded, cancellable layout. See [LINKS.md](LINKS.md). |
 | `skrib.ui.main` | Window components. `LinkService` keeps the index in sync off the FX thread. `GestureController` maps gesture intents to actions **per active context** (editor, notes list, search, vaults, backlinks, graph), stops continuous motion on context/focus change, blocks while a modal dialog is open or the window is unfocused, and measures app-side latency. |
+
+When the notes tree is sorted by modification time, the scanner reads each compared entry's
+timestamp at most once per directory sort. The next scan reads fresh timestamps.
 | `skrib.app` | `AppPaths` (per-user home), `AppContext` (settings, single `skrib-io` thread for disk writes, orderly shutdown), `AtomicFiles` (temp + fsync + atomic move; `createNew` never replaces), `Log` (JUL, session id, rotating files, retention). |
 | `skrib.settings` | `Settings` (schema 2) with safe defaults. `SettingsStore` handles load, validate, migrate (v1 → v2) and save atomically. `GestureProfile` and `Shortcuts`; upgrades add new bindings without resetting user choices. |
 | `skrib.notes` | Vault file operations, collision-safe naming (`New Skrib (N)`), versioned backups outside the vault, recovery drafts, attachments (whitelist, size cap, traversal guard), ZIP backup/export, search index. |
