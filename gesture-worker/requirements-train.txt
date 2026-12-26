@@ -1,0 +1,13 @@
+# Training / evaluation environment (NOT needed at runtime). Python 3.12.
+# Exact versions used to produce docs/reports/*. Install torch from the CPU index:
+#   uv pip install -r requirements-train.txt --index-url https://pypi.org/simple \
+#       --extra-index-url https://download.pytorch.org/whl/cpu
+mediapipe==1.5.0
+opencv-python==5.1.0.95
+numpy==2.5.5
+scikit-learn==1.10.0
+scipy==1.18.1
+joblib==1.6.0
+threadpoolctl==3.8.0
+torch==2.16.0+cpu
+pytest==9.2.0

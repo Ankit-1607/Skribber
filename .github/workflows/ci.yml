@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+
+jobs:
+  python-worker:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: gesture-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create venv and install (runtime + training + test deps, pinned)
+        shell: bash
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python -m pip install --upgrade pip
+          .venv/Scripts/python -m pip install -r requirements-train.txt -r requirements-dev.txt \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+      - name: Fetch MediaPipe hand model (SHA-256 verified)
+        run: .venv/Scripts/python scripts/fetch_models.py
+      - name: Worker self-test
+        run: .venv/Scripts/python -m skrib_worker --self-test
+      - name: pytest
+        run: .venv/Scripts/python -m pytest -q
+
+  java-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Worker venv for the Java<->Python integration test
+        shell: bash
+        working-directory: gesture-worker
+        run: |
+          python -m venv .venv
+          .venv/Scripts/python -m pip install -r requirements.txt
+          .venv/Scripts/python scripts/fetch_models.py
+      - name: Build and test
+        run: ./mvnw.cmd -B verify

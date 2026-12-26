@@ -102,3 +102,43 @@
   background-color: #dddddd;
   -fx-background-color: #dddddd;
 }
+
+/* ===================== Skrib 2.0 additions ===================== */
+
+/* Accessibility: clearly visible keyboard focus everywhere */
+.button:focused, .text-field:focused, .tree-view:focused, .list-view:focused,
+.check-box:focused, .combo-box:focused, .spinner:focused, .slider:focused, .radio-button:focused {
+  -fx-border-color: #1a73e8;
+  -fx-border-width: 2px;
+  -fx-border-radius: 4px;
+}
+
+.notes-pane { -fx-padding: 6px; }
+.folder-cell { -fx-font-weight: bold; }
+.pinned-cell { -fx-text-fill: #8a5a00; }
+
+.hint {
+  -fx-text-fill: #5f6368;
+  -fx-font-size: 12px;
+  -fx-padding: 12px;
+}
+
+.bottom-bar { -fx-padding: 4px 10px; }
+
+.save-status { -fx-font-size: 12px; }
+.save-ok { -fx-text-fill: #1e7e34; }
+.save-dirty { -fx-text-fill: #b06000; }
+.save-progress { -fx-text-fill: #5f6368; }
+.save-error { -fx-text-fill: #c5221f; -fx-font-weight: bold; }
+
+.gesture-feedback { -fx-text-fill: #1a73e8; -fx-font-weight: bold; }
+.gesture-status { -fx-text-fill: #3c4043; -fx-font-size: 12px; }
+
+/* camera indicator: red dot whenever the camera is in use */
+.camera-on { -fx-text-fill: #d93025; -fx-font-weight: bold; }
+.camera-off { -fx-text-fill: #5f6368; }
+.camera-error { -fx-text-fill: #b06000; -fx-font-weight: bold; }
+
+.section-title { -fx-font-weight: bold; -fx-font-size: 13px; }
+.task-done { -fx-text-fill: #1e7e34; }
+.validation-error { -fx-text-fill: #c5221f; }

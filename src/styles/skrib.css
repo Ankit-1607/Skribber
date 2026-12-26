@@ -1,0 +1,137 @@
+/* Skrib structure: spacing, typography, states. Colours come from theme-light/theme-dark. */
+.root {
+  -fx-font-family: "Segoe UI", "Segoe UI Variable", system-ui, sans-serif;
+  -fx-font-size: 10pt; /* scales with Windows display scaling */
+}
+.icon { -fx-background-color: -skrib-text; }
+.muted, .hint { -fx-text-fill: -skrib-muted; }
+.hint { -fx-font-size: 1.05em; -fx-padding: 24; -fx-alignment: center; -fx-text-alignment: center; }
+
+/* ---------------------------------------------------------------- toolbar */
+.app-toolbar {
+  -fx-background-color: -skrib-chrome;
+  -fx-border-color: transparent transparent -skrib-border transparent;
+  -fx-padding: 4 8 4 8;
+  -fx-spacing: 2;
+}
+.tool-button {
+  -fx-background-color: transparent;
+  -fx-background-radius: 6;
+  -fx-padding: 5 9 5 9;
+  -fx-text-fill: -skrib-text;
+  -fx-graphic-text-gap: 6;
+}
+.tool-button:hover { -fx-background-color: -skrib-hover; }
+.tool-button:pressed, .tool-button:selected { -fx-background-color: derive(-skrib-hover, -8%); }
+.tool-button:focused { -fx-background-color: -fx-focus-color, -skrib-hover; -fx-background-insets: 0, 2; }
+.tool-separator { -fx-padding: 0 4 0 4; }
+.gesture-chip {
+  -fx-background-color: -skrib-surface-2;
+  -fx-background-radius: 12;
+  -fx-border-color: -skrib-border;
+  -fx-border-radius: 12;
+  -fx-padding: 3 10 3 10;
+  -fx-text-fill: -skrib-text;
+}
+
+/* ---------------------------------------------------------------- sidebar */
+.sidebar { -fx-background-color: -skrib-surface-2; }
+.sidebar-header {
+  -fx-padding: 8 8 4 10;
+  -fx-font-size: 0.85em;
+  -fx-font-weight: bold;
+  -fx-text-fill: -skrib-muted;
+}
+.sidebar .list-view, .sidebar .tree-view { -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0; }
+.sidebar .list-cell, .sidebar .tree-cell { -fx-background-color: transparent; -fx-padding: 4 8 4 8; -fx-text-fill: -skrib-text; }
+.sidebar .list-cell:hover, .sidebar .tree-cell:hover { -fx-background-color: -skrib-hover; }
+.sidebar .list-cell:selected, .sidebar .tree-cell:selected {
+  -fx-background-color: -skrib-accent;
+  -fx-text-fill: -skrib-accent-text;
+}
+.sidebar .list-cell:selected .icon, .sidebar .tree-cell:selected .icon { -fx-background-color: -skrib-accent-text; }
+.sidebar .list-cell:selected .muted, .sidebar .tree-cell:selected .muted { -fx-text-fill: -skrib-accent-text; }
+.vault-cell .vault-name { -fx-font-weight: bold; }
+.vault-cell .vault-status-warn { -fx-text-fill: -skrib-warn; }
+.search-field { -fx-background-radius: 6; -fx-border-radius: 6; }
+.scope-toggle .toggle-button { -fx-padding: 2 8 2 8; -fx-font-size: 0.9em; }
+.folder-cell { -fx-font-weight: bold; }
+
+/* ---------------------------------------------------------------- tabs / editor */
+.editor-area { -fx-background-color: -skrib-surface; }
+.note-tabs > .tab-header-area > .headers-region > .tab { -fx-padding: 3 8 3 8; }
+.note-tabs > .tab-header-area > .tab-header-background { -fx-background-color: -skrib-chrome; }
+.tab-vault-badge {
+  -fx-background-color: -skrib-surface-2;
+  -fx-background-radius: 4;
+  -fx-border-radius: 4;
+  -fx-border-width: 0 0 0 3;
+  -fx-padding: 0 4 0 4;
+  -fx-font-size: 0.8em;
+  -fx-text-fill: -skrib-muted;
+}
+.tab-dirty { -fx-text-fill: -skrib-warn; -fx-font-weight: bold; }
+.empty-state { -fx-spacing: 12; -fx-alignment: center; -fx-padding: 32; }
+.empty-state .title { -fx-font-size: 1.6em; -fx-text-fill: -skrib-text; }
+.empty-state .button { -fx-padding: 6 14 6 14; }
+.banner {
+  -fx-background-color: -skrib-surface-2;
+  -fx-border-color: -skrib-warn;
+  -fx-border-width: 0 0 0 4;
+  -fx-padding: 6 10 6 10;
+  -fx-spacing: 8;
+}
+
+/* ---------------------------------------------------------------- status bar */
+.status-bar {
+  -fx-background-color: -skrib-chrome;
+  -fx-border-color: -skrib-border transparent transparent transparent;
+  -fx-padding: 3 10 3 10;
+  -fx-spacing: 14;
+}
+.status-bar .label { -fx-text-fill: -skrib-muted; }
+.save-ok { -fx-text-fill: -skrib-ok !important; }
+.save-dirty { -fx-text-fill: -skrib-warn !important; }
+.save-progress { -fx-text-fill: -skrib-info !important; }
+.save-error { -fx-text-fill: -skrib-error !important; -fx-font-weight: bold; }
+.status-ok { -fx-text-fill: -skrib-ok !important; }
+.status-warn { -fx-text-fill: -skrib-warn !important; }
+.status-error { -fx-text-fill: -skrib-error !important; }
+.status-info { -fx-text-fill: -skrib-info !important; }
+.camera-on { -fx-text-fill: -skrib-error !important; -fx-font-weight: bold; }
+.camera-off { -fx-text-fill: -skrib-muted; }
+.camera-error { -fx-text-fill: -skrib-warn !important; }
+.gesture-feedback { -fx-text-fill: -skrib-info !important; -fx-font-weight: bold; }
+
+/* ---------------------------------------------------------------- command palette */
+.palette {
+  -fx-background-color: -skrib-surface;
+  -fx-border-color: -skrib-border;
+  -fx-border-radius: 8;
+  -fx-background-radius: 8;
+  -fx-padding: 8;
+  -fx-spacing: 6;
+  -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.35), 18, 0.2, 0, 4);
+}
+.palette .text-field { -fx-font-size: 1.15em; }
+.palette .list-cell { -fx-padding: 6 8 6 8; }
+.palette-shortcut { -fx-text-fill: -skrib-muted; -fx-font-size: 0.9em; }
+.palette-category { -fx-text-fill: -skrib-muted; -fx-font-size: 0.85em; }
+
+/* focus visibility for keyboard users */
+.list-view:focused, .tree-view:focused, .text-field:focused { -fx-background-insets: 0; }
+
+/* ---- links: backlinks panel, problems, graph ------------------------------------------- */
+.backlinks-panel { -fx-background-color: -skrib-chrome; -fx-border-color: transparent transparent transparent -skrib-border; }
+.backlinks-panel .list-view { -fx-background-color: -skrib-surface; }
+.panel-subheader { -fx-text-fill: -skrib-muted; -fx-font-size: 0.92em; -fx-font-weight: bold; -fx-padding: 6 0 0 0; }
+.link-problem { -fx-text-fill: -skrib-warn; }
+.list-cell.link-problem:selected { -fx-text-fill: -skrib-accent-text; }
+.tag-chip { -fx-background-color: -skrib-hover; -fx-background-radius: 10; -fx-padding: 2 8 2 8;
+  -fx-text-fill: -skrib-text; -fx-font-size: 0.92em; -fx-cursor: hand; }
+.tag-chip:hover, .tag-chip:focused { -fx-background-color: -skrib-accent; -fx-text-fill: -skrib-accent-text; }
+.link-button { -fx-background-color: transparent; -fx-text-fill: -skrib-warn; -fx-padding: 4 0 0 0; -fx-cursor: hand; -fx-underline: true; }
+.graph-pane { -fx-background-color: -skrib-surface; }
+.graph-toolbar { -fx-background-color: -skrib-chrome; -fx-border-color: transparent transparent -skrib-border transparent; }
+.graph-status { -fx-text-fill: -skrib-muted; -fx-padding: 2 8 4 8; -fx-font-size: 0.92em; }
+#graphCanvas:focused { -fx-effect: innershadow(gaussian, -skrib-accent, 3, 1, 0, 0); }

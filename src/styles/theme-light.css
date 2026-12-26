@@ -1,0 +1,26 @@
+/* Light palette. Modena variables theme every standard control (menus, dialogs, tooltips, tabs). */
+.root {
+  -fx-base: #f3f4f6;
+  -fx-background: #f7f8fa;
+  -fx-control-inner-background: #ffffff;
+  -fx-control-inner-background-alt: #f9fafb;
+  -fx-accent: #2f6fde;
+  -fx-default-button: #d6e4fb;
+  -fx-focus-color: #2f6fde;
+  -fx-faint-focus-color: #2f6fde22;
+  -fx-selection-bar-non-focused: #dde3ec;
+
+  -skrib-surface: #ffffff;
+  -skrib-surface-2: #f2f4f7;
+  -skrib-chrome: #eceef2;
+  -skrib-border: #d5d9e0;
+  -skrib-text: #1b1d21;
+  -skrib-muted: #5c6370;
+  -skrib-accent: #2f6fde;
+  -skrib-accent-text: #ffffff;
+  -skrib-hover: #e4e8ef;
+  -skrib-ok: #1d7a3a;
+  -skrib-warn: #9a5b00;
+  -skrib-error: #b3261e;
+  -skrib-info: #0b5cad;
+}

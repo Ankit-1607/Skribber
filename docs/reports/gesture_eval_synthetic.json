@@ -1,0 +1,399 @@
+{
+  "synthetic": true,
+  "positives": {
+    "swipe_left": {
+      "expected": 54,
+      "hits": 51,
+      "missed": 3,
+      "duplicates": 0,
+      "recall": 0.9444,
+      "confusions": {},
+      "latency_ms_p50": 22.0,
+      "latency_ms_p95": 83.5,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    },
+    "swipe_right": {
+      "expected": 54,
+      "hits": 53,
+      "missed": 1,
+      "duplicates": 0,
+      "recall": 0.9815,
+      "confusions": {},
+      "latency_ms_p50": 32.0,
+      "latency_ms_p95": 69.4,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    },
+    "swipe_left_short": {
+      "expected": 54,
+      "hits": 11,
+      "missed": 43,
+      "duplicates": 0,
+      "recall": 0.2037,
+      "confusions": {},
+      "latency_ms_p50": 39.0,
+      "latency_ms_p95": 81.0,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    },
+    "swipe_right_short": {
+      "expected": 54,
+      "hits": 12,
+      "missed": 42,
+      "duplicates": 0,
+      "recall": 0.2222,
+      "confusions": {},
+      "latency_ms_p50": 51.0,
+      "latency_ms_p95": 74.3,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    },
+    "scroll_up": {
+      "expected": 54,
+      "hits": 54,
+      "missed": 0,
+      "duplicates": 0,
+      "recall": 1.0,
+      "confusions": {},
+      "latency_ms_p50": 112.0,
+      "latency_ms_p95": 154.8,
+      "stop_release_ms_p50": 69.5,
+      "stop_release_ms_p95": 107.4,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": 0.0,
+      "visible_stop_ms_p95": 75.1
+    },
+    "scroll_down": {
+      "expected": 54,
+      "hits": 52,
+      "missed": 2,
+      "duplicates": 0,
+      "recall": 0.963,
+      "confusions": {
+        "scroll_flat": 2
+      },
+      "latency_ms_p50": 115.5,
+      "latency_ms_p95": 216.9,
+      "stop_release_ms_p50": 68.0,
+      "stop_release_ms_p95": 109.0,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": 0.0,
+      "visible_stop_ms_p95": 81.5
+    },
+    "scroll_hand_lost": {
+      "expected": 54,
+      "hits": 54,
+      "missed": 0,
+      "duplicates": 0,
+      "recall": 1.0,
+      "confusions": {},
+      "latency_ms_p50": 120.5,
+      "latency_ms_p95": 179.9,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": 134.0,
+      "stop_loss_ms_p95": 138.0,
+      "visible_stop_ms_p50": 0.0,
+      "visible_stop_ms_p95": 136.0
+    },
+    "pinch_pan": {
+      "expected": 54,
+      "hits": 52,
+      "missed": 2,
+      "duplicates": 0,
+      "recall": 0.963,
+      "confusions": {
+        "select": 1
+      },
+      "latency_ms_p50": 141.5,
+      "latency_ms_p95": 219.9,
+      "stop_release_ms_p50": 68.0,
+      "stop_release_ms_p95": 118.6,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": 68.0,
+      "visible_stop_ms_p95": 118.6
+    },
+    "select": {
+      "expected": 54,
+      "hits": 54,
+      "missed": 0,
+      "duplicates": 0,
+      "recall": 1.0,
+      "confusions": {},
+      "latency_ms_p50": 67.0,
+      "latency_ms_p95": 87.2,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    },
+    "pause_toggle": {
+      "expected": 54,
+      "hits": 49,
+      "missed": 5,
+      "duplicates": 0,
+      "recall": 0.9074,
+      "confusions": {},
+      "latency_ms_p50": 412.0,
+      "latency_ms_p95": 458.6,
+      "stop_release_ms_p50": null,
+      "stop_release_ms_p95": null,
+      "stop_loss_ms_p50": null,
+      "stop_loss_ms_p95": null,
+      "visible_stop_ms_p50": null,
+      "visible_stop_ms_p95": null
+    }
+  },
+  "negatives": {
+    "idle": {
+      "minutes": 3.72,
+      "false_activations": 0,
+      "false_per_min": 0.0,
+      "by_gesture": {}
+    },
+    "conversational": {
+      "minutes": 6.85,
+      "false_activations": 1,
+      "false_per_min": 0.146,
+      "by_gesture": {
+        "swipe_left": 1
+      }
+    },
+    "typing": {
+      "minutes": 6.04,
+      "false_activations": 0,
+      "false_per_min": 0.0,
+      "by_gesture": {}
+    },
+    "confusers": {
+      "minutes": 5.41,
+      "false_activations": 0,
+      "false_per_min": 0.0,
+      "by_gesture": {}
+    }
+  },
+  "by_condition": {
+    "15fps/near": {
+      "recall": 0.7333,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "15fps/mid": {
+      "recall": 0.8333,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "15fps/far": {
+      "recall": 0.8167,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "30fps/near": {
+      "recall": 0.8333,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "30fps/mid": {
+      "recall": 0.8333,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "30fps/far": {
+      "recall": 0.85,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "60fps/near": {
+      "recall": 0.8333,
+      "dups": 0,
+      "false_per_min": 0.0
+    },
+    "60fps/mid": {
+      "recall": 0.8333,
+      "dups": 0,
+      "false_per_min": 0.405
+    },
+    "60fps/far": {
+      "recall": 0.8,
+      "dups": 0,
+      "false_per_min": 0.0
+    }
+  },
+  "pause_stop_ms_p50": 0.0,
+  "pause_stop_ms_p95": 0.0,
+  "conditions": [
+    "15fps/near (hand scale 0.18)",
+    "15fps/mid (hand scale 0.12)",
+    "15fps/far (hand scale 0.07)",
+    "30fps/near (hand scale 0.18)",
+    "30fps/mid (hand scale 0.12)",
+    "30fps/far (hand scale 0.07)",
+    "60fps/near (hand scale 0.18)",
+    "60fps/mid (hand scale 0.12)",
+    "60fps/far (hand scale 0.07)"
+  ],
+  "targets": [
+    {
+      "target": "swipe_left recall",
+      "value": 0.9444,
+      "op": ">=",
+      "threshold": 0.9,
+      "pass": true
+    },
+    {
+      "target": "swipe_right recall",
+      "value": 0.9815,
+      "op": ">=",
+      "threshold": 0.9,
+      "pass": true
+    },
+    {
+      "target": "scroll_up / scroll_down recall (min)",
+      "value": 0.963,
+      "op": ">=",
+      "threshold": 0.95,
+      "pass": true
+    },
+    {
+      "target": "pinch_pan recall",
+      "value": 0.963,
+      "op": ">=",
+      "threshold": 0.9,
+      "pass": true
+    },
+    {
+      "target": "select recall",
+      "value": 1.0,
+      "op": ">=",
+      "threshold": 0.95,
+      "pass": true
+    },
+    {
+      "target": "pause_toggle recall",
+      "value": 0.9074,
+      "op": ">=",
+      "threshold": 0.85,
+      "pass": true
+    },
+    {
+      "target": "duplicates (all positives)",
+      "value": 0,
+      "op": "<=",
+      "threshold": 0,
+      "pass": true
+    },
+    {
+      "target": "discrete false / min, idle",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 0.25,
+      "pass": true
+    },
+    {
+      "target": "discrete false / min, conversational",
+      "value": 0.146,
+      "op": "<=",
+      "threshold": 0.25,
+      "pass": true
+    },
+    {
+      "target": "discrete false / min, typing",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 0.25,
+      "pass": true
+    },
+    {
+      "target": "any false / min, confusers",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 0.25,
+      "pass": true
+    },
+    {
+      "target": "continuous false starts / min, idle",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 0.5,
+      "pass": true
+    },
+    {
+      "target": "continuous false starts / min, conversational + typing",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 0.5,
+      "pass": true
+    },
+    {
+      "target": "swipe latency p95 after stroke end (ms)",
+      "value": 83.5,
+      "op": "<=",
+      "threshold": 100,
+      "pass": true
+    },
+    {
+      "target": "select latency p95 after release onset (ms)",
+      "value": 87.2,
+      "op": "<=",
+      "threshold": 150,
+      "pass": true
+    },
+    {
+      "target": "scroll start p95 after pose onset (ms)",
+      "value": 216.9,
+      "op": "<=",
+      "threshold": 250,
+      "pass": true
+    },
+    {
+      "target": "pinch_pan start p95 after movement start (ms)",
+      "value": 219.9,
+      "op": "<=",
+      "threshold": 250,
+      "pass": true
+    },
+    {
+      "target": "visible stop p95 after pose release (ms)",
+      "value": 118.6,
+      "op": "<=",
+      "threshold": 120,
+      "pass": true
+    },
+    {
+      "target": "end p95 after hand loss (ms)",
+      "value": 138.0,
+      "op": "<=",
+      "threshold": 200,
+      "pass": true
+    },
+    {
+      "target": "stop p95 after app pause (ms)",
+      "value": 0.0,
+      "op": "<=",
+      "threshold": 50,
+      "pass": true
+    }
+  ]
+}

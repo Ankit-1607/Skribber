@@ -1,0 +1,5 @@
+# Runtime dependencies of the Skrib gesture worker (pinned; verified with CPython 3.12).
+# Runtime intentionally excludes scikit-learn / torch: models run in pure numpy.
+mediapipe==1.5.0
+opencv-python==5.1.0
+numpy==2.5.5

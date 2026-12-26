@@ -1,0 +1,94 @@
+{
+  "synthetic": true,
+  "bundle": "runs/temporal_synthetic.npz",
+  "results": {
+    "kinematic": {
+      "builtin": {
+        "sessions": 24,
+        "minutes": 1.77,
+        "expected": 30,
+        "hits": 30,
+        "missed": 0,
+        "repeated": 0,
+        "false_activations": 0,
+        "false_per_min": 0.0,
+        "recall": 1.0,
+        "swipe_latency_ms_p50": null,
+        "swipe_latency_ms_p95": null,
+        "scroll_latency_ms_p50": null
+      },
+      "synthetic_mixed": {
+        "sessions": 12,
+        "minutes": 12.06,
+        "expected": 71,
+        "hits": 69,
+        "missed": 2,
+        "repeated": 0,
+        "false_activations": 3,
+        "false_per_min": 0.249,
+        "recall": 0.9718,
+        "swipe_latency_ms_p50": 34.0,
+        "swipe_latency_ms_p95": 57.5,
+        "scroll_latency_ms_p50": -584.0
+      },
+      "synthetic_idle": {
+        "sessions": 12,
+        "minutes": 3.8,
+        "expected": 0,
+        "hits": 0,
+        "missed": 0,
+        "repeated": 0,
+        "false_activations": 0,
+        "false_per_min": 0.0,
+        "recall": null,
+        "swipe_latency_ms_p50": null,
+        "swipe_latency_ms_p95": null,
+        "scroll_latency_ms_p50": null
+      }
+    },
+    "temporal": {
+      "builtin": {
+        "sessions": 24,
+        "minutes": 1.77,
+        "expected": 30,
+        "hits": 30,
+        "missed": 0,
+        "repeated": 0,
+        "false_activations": 0,
+        "false_per_min": 0.0,
+        "recall": 1.0,
+        "swipe_latency_ms_p50": null,
+        "swipe_latency_ms_p95": null,
+        "scroll_latency_ms_p50": null
+      },
+      "synthetic_mixed": {
+        "sessions": 12,
+        "minutes": 12.06,
+        "expected": 71,
+        "hits": 70,
+        "missed": 1,
+        "repeated": 0,
+        "false_activations": 7,
+        "false_per_min": 0.58,
+        "recall": 0.9859,
+        "swipe_latency_ms_p50": -101.0,
+        "swipe_latency_ms_p95": 90.5,
+        "scroll_latency_ms_p50": -584.0
+      },
+      "synthetic_idle": {
+        "sessions": 12,
+        "minutes": 3.8,
+        "expected": 0,
+        "hits": 0,
+        "missed": 0,
+        "repeated": 0,
+        "false_activations": 4,
+        "false_per_min": 1.053,
+        "recall": null,
+        "swipe_latency_ms_p50": null,
+        "swipe_latency_ms_p95": null,
+        "scroll_latency_ms_p50": null
+      }
+    }
+  }
+}
