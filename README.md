@@ -51,7 +51,7 @@ works fully without a camera.
 
 ## Install
 
-Download the portable ZIP or installer from [GitHub Releases](https://github.com/Ankit-1607/Skribber/releases).
+Download the portable ZIP from [GitHub Releases](https://github.com/Ankit-1607/Skribber/releases).
 Extract the ZIP and run `Skrib.exe`, or run the installer. Packaged builds include Java and the
 gesture worker, so you do not need to install either.
 
