@@ -8,9 +8,6 @@ frames and hand landmarks never leave the device, and Skrib makes no network con
 Every gesture action also has a keyboard shortcut or menu entry (press **F1** for Help), so Skrib
 works fully without a camera.
 
-**Start here:** [Customer guide](docs/CUSTOMER_GUIDE.md) ·
-[Developer and QA handbook](docs/DEVELOPER_QA_GUIDE.md)
-
 ## Features
 
 - **Several vaults at once.** Each vault is a folder; the sidebar shows them with colour and
