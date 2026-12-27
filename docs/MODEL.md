@@ -171,7 +171,7 @@ What the synthetic numbers do and do not tell you:
   find them easily. Expect the deep models (TCN/GRU on `seq_xyz_vel`) to matter more on real,
   varied hand shapes. The ranking here must be re-measured on real data.
 - Every candidate is under 2 ms per inference except GRU (p95 4 ms). MediaPipe detection
-  (~74 ms p50 on an empty frame, see docs/BASELINE.md) dominates the latency budget, so
+  (~74 ms p50 on an empty frame) dominates the latency budget, so
   ONNX Runtime or quantisation are not justified by these measurements.
 
 Streaming evaluation (`python -m skrib_ml.evaluate --bundle runs/temporal_synthetic.npz`). This
@@ -197,8 +197,7 @@ The tuned recognizer segments explicit strokes. A stroke has to start from rest,
 `swipe_min_speed = 4.5` hand sizes/s, end within `swipe_max_duration_ms = 600`, and stay dominantly
 horizontal with an open palm. A teleport guard rejects tracking jumps, and gaps of up to 120 ms
 are tolerated. This brought idle false activations to 0.00/min with 2 misses out of 71 in the mixed
-set. The tuning history is in [BASELINE.md](BASELINE.md). These thresholds must be re-validated on
-real recordings.
+set. These thresholds must be re-validated on real recordings.
 
 ### 8.2 Legacy static RandomForest (real data, optimistic split)
 

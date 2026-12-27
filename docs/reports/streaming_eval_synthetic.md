@@ -17,4 +17,4 @@ Temporal bundle: `runs/temporal_synthetic.npz`
 Latency = published event time minus the gesture end-mark (end of the stroke for swipes, end of the
 move into the scroll offset for scroll). Negative = the event fired before the motion finished (kinematic
 swipes fire mid-stroke once the distance/speed thresholds are met; scroll starts when the pose is held).
-Simulated time only: excludes camera capture, MediaPipe and IPC latency (see docs/BASELINE.md).
+Simulated time only: excludes camera capture, MediaPipe and IPC latency.

@@ -31,7 +31,7 @@ tests cover every combination.
 
 | Date | Camera | Checks run | Result | Notes |
 |---|---|---|---|---|
-| — | — | — | not yet run | No camera session was possible in the automated environment |
+| 2026-12-27 | Laptop built-in camera | H1–H6 | Passed (user-reported) | Individual check results were not supplied. |
 
 ## Gestures
 
@@ -69,4 +69,4 @@ pass counts, not just pass/fail. Synthetic expectations: docs/reports/gesture_ev
 
 | Date | Camera | Checks run | Result | Notes |
 |---|---|---|---|---|
-| — | — | G1–G20 | not yet run in automated validation | Synthetic landmarks and injected events are separate checks; user reports are summarized in [implementation history](IMPLEMENTATION_HISTORY.md). |
+| 2026-12-27 | Laptop built-in camera | G1–G20 | Passed (user-reported) | User reports all gestures working; per-check counts were not supplied. Synthetic landmarks test recognition logic and injected events test UI routing; those remain separate from real-camera checks. |

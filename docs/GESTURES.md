@@ -120,7 +120,7 @@ easy to do but not obvious.
 `pose_controls` is an opt-in alternative: a held two-finger pose scrolls with whole-hand
 vertical displacement; a held point pose arms one navigation slide, and lowering the finger
 re-arms it. It retains pinch and the optional palm-then-fist sequence. See the
-[customer guide](CUSTOMER_GUIDE.md#try-hands-free-control-optional) and camera checks G16/G17.
+[in-app gesture help](help/gestures.md) and camera checks G16/G17.
 
 ## Synthetic results (summary)
 
@@ -153,7 +153,8 @@ All 20 proposed synthetic targets pass (see the *Targets* section in the report)
 
 Known limitations:
 
-* No real-camera validation yet (see REAL_CAMERA_CHECKS.md, section *Gestures*).
+* A real-camera gesture check was reported on 2026-12-27 using a laptop's built-in camera; the user
+  reported all gestures working. Individual check IDs and counts were not supplied.
 * Per-condition recall in the report (0.73–0.85) includes the short-swipe families, which are
   intentionally rejected.
 * One pinch_pan in 54 was followed by a `select`.

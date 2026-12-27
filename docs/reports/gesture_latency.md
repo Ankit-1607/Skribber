@@ -2,8 +2,8 @@
 
 > **SYNTHETIC + MODELLED. No real-camera measurement yet.** The recognizer numbers come from
 > simulated landmark streams (`python -m skrib_ml.gesture_eval`). Camera and detection numbers are
-> either the measured MediaPipe baseline (docs/BASELINE.md: empty frame, CPU) or a model. Real
-> numbers need a camera session with the `lat` fields described below (docs/REAL_CAMERA_CHECKS.md G9).
+> measured on an empty CPU frame or modelled. Real numbers need a camera session with the `lat`
+> fields described below (docs/REAL_CAMERA_CHECKS.md G9).
 
 ## 1. What is instrumented (worker side)
 
@@ -27,7 +27,7 @@ compute the worker-side delay as `t − t_frame` without clock synchronisation.
 
 | component | p50 | p95 | status |
 |---|---|---|---|
-| MediaPipe detection, empty 640×480 frame, CPU | 74 ms | 82 ms | measured (BASELINE.md); with a hand present: not measured |
+| MediaPipe detection, empty 640×480 frame, CPU | 74 ms | 82 ms | measured; with a hand present: not measured |
 | recognizer + policy step (`recog_ms`), 1 622 frames | 0.17 ms | 0.35 ms | measured on this machine (synthetic frames) |
 | swipe decision after the stroke ends, 30 fps | 31.5–33 ms | 40–43 ms | synthetic |
 | swipe decision after the stroke ends, 15 fps | 65 ms | 72–97 ms | synthetic |
