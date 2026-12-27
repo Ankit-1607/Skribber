@@ -110,9 +110,6 @@ for the installer-only/MSI commands and verification steps.
 
 | Document | Contents |
 |---|---|
-| [Customer guide](docs/CUSTOMER_GUIDE.md) | Install or extract, learn the app, use gestures, protect your notes |
-| [Developer and QA handbook](docs/DEVELOPER_QA_GUIDE.md) | Architecture, source map, build and release commands, QA runbook |
-| [Test catalog](docs/TEST_CATALOG.md) | Every automated test family and case, source files, what each proves |
 | [Implementation history](docs/IMPLEMENTATION_HISTORY.md) | Hurdles from project chats, decisions and validation gaps |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Modules, threads, worker lifecycle, persistence, risks |
 | [docs/help/](docs/help/) | User help: the same files are shown in the app (`F1`) |
