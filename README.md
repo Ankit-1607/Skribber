@@ -26,5 +26,5 @@ For webcam gestures in a development run, set up Python 3.12 and the worker as d
 - In-app Help: press **F1**. The offline Help source is in [docs/help/](docs/help/).
 - [Troubleshooting](docs/TROUBLESHOOTING.md) covers common app, camera and worker issues.
 - [Windows build, installer and checksum instructions](docs/BUILDING.md).
-- [Testing instructions and recorded results](docs/TESTING.md).
+- [Testing instructions](docs/TESTING.md).
 - [Release notes](RELEASE_NOTES.md).
